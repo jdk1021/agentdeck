@@ -27,8 +27,9 @@ struct MenuPanel: View {
 
     var rows: [Provider] {
         model.providers.filter { p in
-            query.isEmpty ? model.record(p.id)?.ready == true
-                : p.name.localizedCaseInsensitiveContains(query) || p.id.contains(query.lowercased())
+            if !query.isEmpty { return p.name.localizedCaseInsensitiveContains(query) || p.id.contains(query.lowercased()) }
+            let record = model.record(p.id)
+            return record?.ready == true || record?.claudeUsageRecovery != nil
         }.sorted { lhs, rhs in
             ProviderDisplayOrder.precedes(lhs.id, rhs.id) {
                 (model.record(lhs.id)?.peak ?? -1) > (model.record(rhs.id)?.peak ?? -1)
@@ -134,7 +135,12 @@ struct PanelRow: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                    if record.isStale { Text("Previous data · refresh pending").font(.system(size: 11, weight: .medium)).foregroundStyle(Deck.warning) }
+                    if let action = record.claudeUsageRecovery {
+                        ClaudeUsageRecoveryRow(provider: provider, record: record, action: action)
+                    } else if record.isStale {
+                        Text(record.status.isEmpty ? "Previous data · refresh pending" : record.status)
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Deck.warning)
+                    }
                 }
                 if let registry, registry.accounts.count > 1 {
                     Menu {
@@ -169,6 +175,28 @@ struct PanelRow: View {
             }
         } else {
             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Deck.tertiary)
+        }
+    }
+}
+
+private struct ClaudeUsageRecoveryRow: View {
+    @EnvironmentObject var model: DeckModel
+    let provider: Provider
+    let record: UsageRecord
+    let action: ClaudeUsageRecovery
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let message = action == .openClaude
+                ? "Claude usage is paused. Open Claude Code to renew access."
+                : "Claude sign-in expired. Sign in again to resume usage updates."
+            Label(message, systemImage: "exclamationmark.circle")
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(Deck.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action == .openClaude ? "Open Claude Code" : "Sign in again") {
+                model.recoverClaudeUsage(provider, record: record, action: action)
+            }
+            .buttonStyle(DeckButtonStyle(kind: .secondary, compact: true))
         }
     }
 }
@@ -292,9 +320,13 @@ struct ProviderDetail: View {
                 header
                 if provider.supportsAccounts { accountsCard.id("accounts") }
                 if let record {
-                    if record.isStale { Banner(tone: .warning, symbol: "clock.badge.exclamationmark", text: "Showing previous data. A successful refresh is required before automatic switching.") }
-                    if !record.status.isEmpty { Banner(tone: .info, symbol: "info.circle.fill", text: record.status) }
-                    if !record.authHelp.isEmpty { Banner(tone: .info, symbol: "key.fill", text: record.authHelp) }
+                    if let action = record.claudeUsageRecovery {
+                        DeckCard { ClaudeUsageRecoveryRow(provider: provider, record: record, action: action) }
+                    } else {
+                        if record.isStale { Banner(tone: .warning, symbol: "clock.badge.exclamationmark", text: "Showing previous data. A successful refresh is required before automatic switching.") }
+                        if !record.status.isEmpty { Banner(tone: .info, symbol: "info.circle.fill", text: record.status) }
+                        if !record.authHelp.isEmpty { Banner(tone: .info, symbol: "key.fill", text: record.authHelp) }
+                    }
                     LimitsCard(record: record)
                     if let balance = record.balance { BalanceCard(value: balance) }
                     StatsCard(raw: record.raw, title: "Today")

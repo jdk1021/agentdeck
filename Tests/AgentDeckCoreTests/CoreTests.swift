@@ -258,6 +258,24 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(Date().timeIntervalSince(quick) < 5)
         XCTAssertEqual(try ChildProcess.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "exit 3"]).status, 3)
     }
+    func testClaudeUsageRecoveryDistinguishesExpiryAndSelectsActiveAccount() throws {
+        func record(_ status: String, provider: String = "claude") throws -> UsageRecord {
+            try UsageRecord(raw: .object([
+                "schemaVersion": .number(1), "id": .string(provider), "name": .string(provider),
+                "usageStatusText": .string(status), "limitsStale": .bool(true),
+                "accounts": .array([
+                    .object(["id": .string("primary"), "active": .bool(false)]),
+                    .object(["id": .string("work"), "active": .bool(true)])
+                ])
+            ]))
+        }
+        let paused = try record("Limits paused")
+        XCTAssertEqual(paused.claudeUsageRecovery, .openClaude)
+        XCTAssertEqual(paused.activeAccountID, "work")
+        XCTAssertEqual(try record("Sign-in expired").claudeUsageRecovery, .signIn)
+        XCTAssertNil(try record("Claude limits unavailable").claudeUsageRecovery)
+        XCTAssertNil(try record("Limits paused", provider: "cursor").claudeUsageRecovery)
+    }
     func testClaudePlaceholderExplainsRepairForBothLaunchPaths() throws {
         let root = try temp().appendingPathComponent("quoted ' path")
         let package = root.appendingPathComponent("lib/node_modules/@anthropic-ai/claude-code")

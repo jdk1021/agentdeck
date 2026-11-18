@@ -57,6 +57,10 @@ public enum DeckDate {
     }
 }
 
+public enum ClaudeUsageRecovery: Equatable, Sendable {
+    case openClaude, signIn
+}
+
 public struct UsageRecord: Identifiable, Sendable {
     public var raw: JSONValue
     public var id: String { raw["id"].string }
@@ -73,6 +77,18 @@ public struct UsageRecord: Identifiable, Sendable {
     }
     public var status: String { raw["usageStatusText"].string }
     public var authHelp: String { raw["authHelpText"].string }
+    public var claudeUsageRecovery: ClaudeUsageRecovery? {
+        guard id == "claude" else { return nil }
+        switch status {
+        case "Limits paused": return .openClaude
+        case "Sign-in expired": return .signIn
+        default: return nil
+        }
+    }
+    public var activeAccountID: String? {
+        guard let id = accounts.first(where: { $0["active"].bool })?["id"].string, !id.isEmpty else { return nil }
+        return id
+    }
     public var peak: Double? { limits.map { $0.level(at: Date()) }.max() }
     public init(raw: JSONValue) throws {
         guard !raw["id"].string.isEmpty, !raw["name"].string.isEmpty,

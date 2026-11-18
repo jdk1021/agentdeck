@@ -258,6 +258,61 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(Date().timeIntervalSince(quick) < 5)
         XCTAssertEqual(try ChildProcess.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "exit 3"]).status, 3)
     }
+    func testClaudePlaceholderExplainsRepairForBothLaunchPaths() throws {
+        let root = try temp().appendingPathComponent("quoted ' path")
+        let package = root.appendingPathComponent("lib/node_modules/@anthropic-ai/claude-code")
+        let executable = package.appendingPathComponent("bin/claude.exe")
+        try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("echo \"Error: claude native binary not installed.\" >&2\nexit 1\n".utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let installer = package.appendingPathComponent("install.cjs")
+        try Data().write(to: installer)
+        let binary = root.appendingPathComponent("claude")
+        try FileManager.default.createSymbolicLink(at: binary, withDestinationURL: executable)
+        let environment = ["PATH": "/usr/bin:/bin", "PRIVATE_TEST_TOKEN": "private-environment-value"]
+        let launchers: [() throws -> Void] = [
+            { _ = try SessionLauncher.runInteractive(binary: binary, arguments: ["private-argument-value"], environment: environment) },
+            { try SessionLauncher.execute(binary: binary, arguments: ["private-argument-value"], environment: environment) }
+        ]
+        for launch in launchers {
+            var message = ""
+            do { try launch() } catch { message = error.localizedDescription }
+            XCTAssertTrue(message.contains("Exec format error (errno \(ENOEXEC))"))
+            XCTAssertTrue(message.contains("Executable: \(binary.path)"))
+            XCTAssertTrue(message.contains("Resolved executable: \(executable.path)"))
+            XCTAssertTrue(message.contains("Error: claude native binary not installed."))
+            XCTAssertTrue(message.contains("node \(ShellQuote.quote(installer.path))"))
+            XCTAssertTrue(message.contains("allow_builds = [\"@anthropic-ai/claude-code\"]"))
+            XCTAssertFalse(message.contains("private-argument-value"))
+            XCTAssertFalse(message.contains("private-environment-value"))
+        }
+    }
+    func testGenericLaunchFailuresExplainFormatPathAndPermissions() throws {
+        let binary = try temp().appendingPathComponent("other-cli")
+        try Data("invalid executable contents\n".utf8).write(to: binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        var message = ""
+        do { _ = try SessionLauncher.runInteractive(binary: binary, arguments: [], environment: [:]) }
+        catch { message = error.localizedDescription }
+        XCTAssertTrue(message.contains("Executable: \(binary.path)"))
+        XCTAssertTrue(message.contains("errno \(ENOEXEC)"))
+        XCTAssertTrue(message.contains("missing its shebang"))
+        XCTAssertFalse(message.contains("allow_builds"))
+        XCTAssertFalse(message.contains("invalid executable contents"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: binary.path)
+        message = ""
+        do { _ = try SessionLauncher.runInteractive(binary: binary, arguments: [], environment: [:]) }
+        catch { message = error.localizedDescription }
+        XCTAssertTrue(message.contains("errno \(EACCES)"))
+        XCTAssertTrue(message.contains("Check execute permissions"))
+        let missing = binary.deletingLastPathComponent().appendingPathComponent("missing-cli")
+        message = ""
+        do { _ = try SessionLauncher.runInteractive(binary: missing, arguments: [], environment: [:]) }
+        catch { message = error.localizedDescription }
+        XCTAssertTrue(message.contains("Executable: \(missing.path)"))
+        XCTAssertTrue(message.contains("errno \(ENOENT)"))
+        XCTAssertTrue(message.contains("script interpreter is missing"))
+    }
     /// Swift's cooperative pool threads block SIGWINCH; agents launched from there must still receive
     /// terminal resizes, otherwise they keep their startup width forever.
     func testLaunchedAgentsReceiveResizeSignalsFromBlockedThreads() throws {

@@ -143,7 +143,37 @@ public enum SessionLauncher {
         defer { args.forEach { free($0) }; vars.forEach { free($0) } }
         // POSIX_SPAWN_SETEXEC replaces this process like execve, but with an explicit signal mask.
         let failed = spawn(binary.path, args, vars, pid: nil, replacingProcess: true)
-        throw DeckError.message("Could not launch \(binary.lastPathComponent): \(String(cString: strerror(failed)))")
+        throw launchError(binary: binary, code: failed)
+    }
+
+    static func launchError(binary: URL, code: Int32) -> DeckError {
+        let resolved = binary.resolvingSymlinksInPath()
+        var message = "Could not launch \(binary.lastPathComponent): \(String(cString: strerror(code))) (errno \(code))\nExecutable: \(binary.path)"
+        if resolved.path != binary.path { message += "\nResolved executable: \(resolved.path)" }
+        if code == ENOEXEC {
+            // Claude's npm placeholder has no shebang, so spawning it loses its own diagnostic.
+            // Read only a bounded prefix; never execute an invalid file through a shell.
+            let handle = try? FileHandle(forReadingFrom: resolved)
+            defer { try? handle?.close() }
+            let prefix = (try? handle?.read(upToCount: 4096)) ?? Data()
+            let installer = resolved.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("install.cjs")
+            if String(data: prefix, encoding: .utf8)?.contains("Error: claude native binary not installed.") == true,
+               FileManager.default.fileExists(atPath: installer.path) {
+                message += "\nError: claude native binary not installed."
+                message += "\nIts npm postinstall script may have been skipped, or its platform package may be missing."
+                message += "\nRepair: node \(ShellQuote.quote(installer.path))"
+                message += "\nFor mise, set allow_builds = [\"@anthropic-ai/claude-code\"] on this tool before reinstalling or upgrading."
+            } else {
+                message += "\nThe file is not a supported executable. The CLI installation may be incomplete, or a script may be missing its shebang."
+            }
+        } else if code == ENOENT {
+            message += "\nThe executable or its script interpreter is missing. Check the path and reinstall the CLI if needed."
+        } else if code == EACCES {
+            message += "\nExecution was denied. Check execute permissions on the file and access to its parent directories."
+        } else if code == EBADARCH {
+            message += "\nThe executable does not support this Mac's architecture. Install a compatible CLI build."
+        }
+        return .message(message)
     }
     /// Starts a program with every signal unblocked. The CLI runs on Swift's cooperative thread pool
     /// after its first await, and those threads block nearly all signals (SIGWINCH, SIGINT, ...).
@@ -169,7 +199,7 @@ public enum SessionLauncher {
         defer { args.forEach { free($0) }; vars.forEach { free($0) } }
         var pid: pid_t = 0
         let spawned = spawn(binary.path, args, vars, pid: &pid, replacingProcess: false)
-        guard spawned == 0 else { throw DeckError.message("Could not launch \(binary.lastPathComponent): \(String(cString: strerror(spawned)))") }
+        guard spawned == 0 else { throw launchError(binary: binary, code: spawned) }
         // The sign-in owns Ctrl-C while it runs; this process only waits for its result.
         let previous = signal(SIGINT, SIG_IGN)
         defer { signal(SIGINT, previous) }

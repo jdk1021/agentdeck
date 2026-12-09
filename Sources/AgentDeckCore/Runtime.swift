@@ -180,7 +180,10 @@ public struct CollectorRuntime: Sendable {
         }
         self.root = found
         let bundled = found.appendingPathComponent("python/bin/python3")
-        self.python = FileManager.default.isExecutableFile(atPath: bundled.path) ? bundled : try resolver.find("python3")
+        // Every CLI command (each `claude` through the wrapper) builds this; the bundled interpreter is a
+        // known version, so only a system fallback is started to check it.
+        if FileManager.default.isExecutableFile(atPath: bundled.path) { self.python = bundled; return }
+        self.python = try resolver.find("python3")
         let result = try ChildProcess.run(python, ["-B", "-c", "import sys; assert sys.version_info >= (3, 11)"], timeout: 10)
         guard result.status == 0 else { throw DeckError.message("Collectors require Python 3.11 or later") }
     }

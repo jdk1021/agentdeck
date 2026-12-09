@@ -142,6 +142,25 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try store.settings().refreshInterval, 120)
         XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: store.settingsURL.path)[.posixPermissions] as? Int), 0o600)
     }
+    func testSettingsProjectionStartsOnlyWhenACopyIsMissing() throws {
+        let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root.appendingPathComponent("app"), home: root))
+        let runtimeRoot = root.appendingPathComponent("runtime"), python = runtimeRoot.appendingPathComponent("python/bin/python3")
+        try FileManager.default.createDirectory(at: python.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: runtimeRoot.appendingPathComponent("inventory.json"))
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: python); try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
+        let manager = AccountManager(store: store, runtime: try CollectorRuntime(root: runtimeRoot), resolver: CLIResolver(environment: [:], home: root))
+        let claude = try JSONDecoder().decode(Provider.self, from: Data(#"{"id":"claude","name":"Claude"}"#.utf8))
+        let primary = root.appendingPathComponent(".claude"), target = root.appendingPathComponent("second")
+        try FileManager.default.createDirectory(at: primary, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        XCTAssertFalse(manager.settingsProjectionNeeded(claude, primary: primary, target: target))
+        try Data("{}".utf8).write(to: root.appendingPathComponent(".claude.json"))
+        XCTAssertTrue(manager.settingsProjectionNeeded(claude, primary: primary, target: target))
+        try Data("{}".utf8).write(to: target.appendingPathComponent(".claude.json"))
+        XCTAssertFalse(manager.settingsProjectionNeeded(claude, primary: primary, target: target))
+        try Data("{}".utf8).write(to: primary.appendingPathComponent("settings.json"))
+        XCTAssertTrue(manager.settingsProjectionNeeded(claude, primary: primary, target: target))
+    }
     func testConcurrentStateChangesAreSerialized() throws {
         let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root)), file = root.appendingPathComponent("counter.json")
         try store.write(0, to: file)

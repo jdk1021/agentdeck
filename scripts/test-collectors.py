@@ -16,7 +16,9 @@ parser.add_argument('--jobs', type=int, default=4)
 parser.add_argument('--only')
 args = parser.parse_args()
 stage = root / 'artifacts/collector-tests'
-stage.mkdir(parents=True, exist_ok=True)
+# Rebuilt from scratch: fixtures upstream removed or renamed must not linger and run against new collectors.
+shutil.rmtree(stage, ignore_errors=True)
+stage.mkdir(parents=True)
 shutil.copytree(root / 'Runtime/bin', stage / 'bin', dirs_exist_ok=True)
 for file in (stage / 'bin').glob('agentdeck-collect-*'):
     # Fixture loaders use the upstream source layout; only the generated stage uses this path.
@@ -37,10 +39,14 @@ fixture = stage / 'test/shell.d/agent-usage-shared-test.sh'
 fixture.write_text(fixture.read_text().replace('cli.parent.mkdir(parents=True)', 'cli.parent.mkdir(parents=True, exist_ok=True)'))
 partition = stage / 'test/shell.d/agent-usage-partition-test.sh'
 partition.write_text(partition.read_text().replace("sed -i 's#", "sed -i '' 's#"))
-# Only this fixture's Linux descriptor assertion changes. The collector still receives /dev/null.
-fixture = stage / 'test/shell.d/agent-usage-agy-harness-test.sh'
-fixture.write_text(fixture.read_text().replace('$(readlink /proc/$$/fd/0) == /dev/null',
-    '$(/usr/sbin/lsof -a -p $$ -d 0 -Fn | /usr/bin/tail -1) == n/dev/null'))
+# Only Linux descriptor assertions change. The collector still receives /dev/null. Upstream moves and
+# renames fixtures between releases, so patch whichever fixtures carry the assertion.
+for fixture in (stage / 'test/shell.d').glob('agent-usage*-test.sh'):
+    text = fixture.read_text()
+    text = text.replace('$(readlink /proc/$$/fd/0) == /dev/null',
+                        '$(/usr/sbin/lsof -a -p $$ -d 0 -Fn | /usr/bin/tail -1) == n/dev/null')
+    # Stub programs call cat by its Linux path; macOS has it only in /bin.
+    fixture.write_text(text.replace('/usr/bin/cat ', '/bin/cat '))
 # No production payload has Linux shebang assumptions. Tests launch collector files directly.
 python = (root / 'Runtime/python/bin/python3').resolve() if (root / 'Runtime/python/bin/python3').exists() else Path(sys.executable)
 for file in (stage / 'bin').iterdir():

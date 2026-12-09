@@ -189,8 +189,13 @@ final class DeckModel: ObservableObject {
             catch { }
         }
     }
-    func perform(_ action: () throws -> Void) {
-        do { try action(); reloadRegistries(); refresh() } catch { self.error = error.localizedDescription }
+    /// Applies a state change. Only the providers it affects are re-checked, limits only; a memo, login
+    /// item or shell change must not run all collectors.
+    func perform(refreshing ids: Set<String> = [], _ action: () throws -> Void) {
+        do {
+            try action(); reloadRegistries()
+            if !ids.isEmpty { refresh(limits: true, only: ids) }
+        } catch { self.error = error.localizedDescription }
     }
     func saveSettings() {
         do { try store?.saveSettings(settings); schedule() } catch { self.error = error.localizedDescription }

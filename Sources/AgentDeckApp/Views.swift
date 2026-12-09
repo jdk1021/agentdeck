@@ -37,6 +37,8 @@ struct MenuPanel: View {
         }
     }
     var body: some View {
+        // Sorting reads every record; evaluate once per render instead of for each use below.
+        let rows = self.rows
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 Image(nsImage: DeckGlyph.image).renderingMode(.template).foregroundStyle(Deck.accent)
@@ -50,7 +52,7 @@ struct MenuPanel: View {
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Deck.tertiary)
-                TextField("Search 23 providers", text: $query).textFieldStyle(.plain).font(.system(size: 13))
+                TextField("Search \(model.providers.count) providers", text: $query).textFieldStyle(.plain).font(.system(size: 13))
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Deck.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -146,7 +148,7 @@ struct PanelRow: View {
                     Menu {
                         ForEach(registry.accounts) { account in
                             Button((account.id == registry.active ? "✓ " : "") + account.menuTitle) {
-                                model.perform { try model.accounts?.use(provider, id: account.id) }
+                                model.perform(refreshing: [provider.id]) { try model.accounts?.use(provider, id: account.id) }
                             }.disabled(account.pendingLogin)
                         }
                     } label: {
@@ -424,11 +426,11 @@ struct ProviderDetail: View {
                     HStack(spacing: 12) {
                         Text("Automatic switching").font(.system(size: 13, weight: .medium)).foregroundStyle(Deck.text)
                         Toggle("Automatic switching", isOn: Binding(get: { registry.switch == "auto" }, set: { enabled in
-                            model.perform { try model.accounts?.setMode(provider, auto: enabled, threshold: registry.threshold) }
+                            model.perform(refreshing: [provider.id]) { try model.accounts?.setMode(provider, auto: enabled, threshold: registry.threshold) }
                         })).labelsHidden().toggleStyle(.switch)
                         Spacer()
                         Stepper(value: Binding(get: { registry.threshold }, set: { value in
-                            model.perform { try model.accounts?.setMode(provider, auto: registry.switch == "auto", threshold: value) }
+                            model.perform(refreshing: [provider.id]) { try model.accounts?.setMode(provider, auto: registry.switch == "auto", threshold: value) }
                         }), in: 50...100) {
                             Text("Switch at \(registry.threshold)%").font(.system(size: 13, weight: .medium)).monospacedDigit()
                         }
@@ -449,7 +451,7 @@ struct ProviderDetail: View {
             HStack(spacing: 10) {
                 Image(systemName: active ? "checkmark.circle.fill" : "circle").font(.system(size: 18))
                     .foregroundStyle(active ? Deck.accent : Deck.track)
-                    .onTapGesture { if !active && !account.pendingLogin { model.perform { try model.accounts?.use(provider, id: account.id) } } }
+                    .onTapGesture { if !active && !account.pendingLogin { model.perform(refreshing: [provider.id]) { try model.accounts?.use(provider, id: account.id) } } }
                     .accessibilityLabel(active ? "Selected: \(account.displayName)" : "Use \(account.displayName)")
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -465,14 +467,14 @@ struct ProviderDetail: View {
                 }
                 Spacer()
                 Menu {
-                    Button("Use for new sessions") { model.perform { try model.accounts?.use(provider, id: account.id) } }.disabled(account.pendingLogin)
+                    Button("Use for new sessions") { model.perform(refreshing: [provider.id]) { try model.accounts?.use(provider, id: account.id) } }.disabled(account.pendingLogin)
                     Button("Open in Terminal") { model.launch(provider, account: account.id) }.disabled(account.pendingLogin)
                     Button("Sign in / Reauthenticate") { model.launch(provider, account: account.id, login: true) }
                     Button("Edit memo…") { renameID = account.id; renameText = account.memo }
                     if !account.primary {
                         Button("Copy settings from primary again") { model.perform { try model.accounts?.resyncSettings(provider, id: account.id) } }
                         Divider()
-                        Button("Remove from list", role: .destructive) { model.perform { try model.accounts?.remove(provider, id: account.id) } }
+                        Button("Remove from list", role: .destructive) { model.perform(refreshing: [provider.id]) { try model.accounts?.remove(provider, id: account.id) } }
                     }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(Deck.secondary) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Account actions")
@@ -718,9 +720,9 @@ struct SettingsPanel: View {
                     }
                     SecureField("API key or token", text: $secret).textFieldStyle(.roundedBorder)
                     HStack {
-                        Button("Save key") { model.perform { try ProviderSecrets.set(provider: keyProvider, secret: secret); secret = ""; message = "Saved in the macOS Keychain." } }
+                        Button("Save key") { model.perform(refreshing: [keyProvider]) { try ProviderSecrets.set(provider: keyProvider, secret: secret); secret = ""; message = "Saved in the macOS Keychain." } }
                             .buttonStyle(DeckButtonStyle(kind: .primary)).disabled(secret.isEmpty)
-                        Button("Remove saved key") { model.perform { try ProviderSecrets.set(provider: keyProvider, secret: ""); message = "Removed the key AgentDeck saved." } }
+                        Button("Remove saved key") { model.perform(refreshing: [keyProvider]) { try ProviderSecrets.set(provider: keyProvider, secret: ""); message = "Removed the key AgentDeck saved." } }
                             .buttonStyle(DeckButtonStyle(kind: .secondary))
                     }
                     note("OAuth accounts sign in with their own CLI. Keys saved here add to existing CLI credentials and environment variables.")

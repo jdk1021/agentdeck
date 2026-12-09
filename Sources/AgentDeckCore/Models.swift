@@ -50,11 +50,16 @@ public struct UsageLimit: Equatable, Sendable, Identifiable {
 }
 
 public enum DeckDate {
+    // ISO8601DateFormatter is thread-safe; creating one per call is costly, and limits are parsed on every redraw.
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return formatter
+    }()
+    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
     public static func parse(_ string: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: string) ?? ISO8601DateFormatter().date(from: string)
+        guard !string.isEmpty else { return nil }
+        return fractional.date(from: string) ?? plain.date(from: string)
     }
+    public static func string(from date: Date) -> String { plain.string(from: date) }
 }
 
 public enum ClaudeUsageRecovery: Equatable, Sendable {

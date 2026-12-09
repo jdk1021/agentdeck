@@ -91,7 +91,7 @@ public actor CollectorService {
                 ]
                 object["collectorFailed"] = .bool(true); object["limitsStale"] = .bool(true)
                 object["usageStatusText"] = .string("Collection failed; retained last measured data")
-                object["lastAttemptAt"] = .string(ISO8601DateFormatter().string(from: Date()))
+                object["lastAttemptAt"] = .string(DeckDate.string(from: Date()))
                 try store.write(JSONValue.object(object), to: file, backup: false)
             }
         }

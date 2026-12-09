@@ -24,6 +24,11 @@ def finding(message):
     print('FAIL', message)
 
 
+def notice(message):
+    # Reported, not failed: something this repository does not control, such as upstream's test coverage.
+    print('WARN', message)
+
+
 def tracked_files():
     try:
         out = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=ROOT, capture_output=True, text=True, check=True).stdout
@@ -48,7 +53,8 @@ for cid in ids:
     if f'`{cid}`' not in matrix:
         finding(f'{cid}: no row in docs/support-matrix.md')
     if f'agentdeck-collect-{cid}' not in fixtures and cid not in fixtures:
-        finding(f'{cid}: no upstream fixture references it')
+        # Upstream decides which collectors keep fixtures (v4.6.0 removed most per-provider suites).
+        notice(f'{cid}: no upstream fixture references it')
     if cid != 'local' and not (ROOT / f'Resources/ProviderIcons/{cid}.png').is_file():
         finding(f'{cid}: provider icon missing')
 print(f'inventory: {len(ids)} collectors checked')

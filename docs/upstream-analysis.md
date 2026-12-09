@@ -14,7 +14,7 @@
 | Upstream part | Use in AgentDeck |
 |---|---|
 | 23 `…-collect-<id>` programs and the shared collector module | Shipped in `Runtime/` and run by the Swift core |
-| Fixture suites under `test/` | Run on macOS by `scripts/test-collectors.py` (42 suites) |
+| Fixture suites under `test/` | Run on macOS by `scripts/test-collectors.py` (5 suites as of v4.6.0) |
 | Account scripts (`…-account-*`) | Reference only: sharing lists, reserved IDs and switching rules were re-implemented in Swift |
 | Shell UI, update service, Linux desktop integration | Not used; replaced by the native app |
 

@@ -4,7 +4,7 @@ All automation runs on GitHub Actions. Source changes land on `main` through pul
 
 | Workflow | When | What it does |
 |---|---|---|
-| `ci.yml` | pushes to `main`, pull requests, `v*` tags | Runtime bootstrap, build, `swift test`, core and CLI tests, 42 upstream fixture suites, packaging, release audit on Apple silicon. On a tag it publishes the release archives; assets that are already published are never replaced. |
+| `ci.yml` | pushes to `main`, pull requests, `v*` tags | Runtime bootstrap, build, `swift test`, core and CLI tests, the upstream fixture suites, packaging, release audit on Apple silicon. On a tag it publishes the release archives; assets that are already published are never replaced. |
 | `upstream-sync.yml` | daily, or manually with a tag | When the upstream collectors publish a newer stable release, re-vendors it with `scripts/sync-upstream.py`, applies the macOS patches, runs the fixtures and the audit, and opens a pull request with the results (as a draft if anything failed). |
 | `dependencies.yml` | weekly, or manually | Looks for newer CPython 3.14 / ripgrep builds for Apple silicon (`scripts/check-dependencies.py`), verifies each download against GitHub's published SHA-256, rebuilds and tests the app, and opens a pull request with the results. |
 | `pr-screenshots.yml` | pull requests touching the app UI | Captures the synthetic demo screens on an Apple silicon runner, stores them on the `pr-screenshots` branch and keeps one comment on the pull request up to date with the images. |

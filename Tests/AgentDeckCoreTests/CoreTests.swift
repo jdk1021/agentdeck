@@ -188,6 +188,35 @@ final class CoreTests: XCTestCase {
         let user = CLIResolver(environment: ["PATH": "/usr/bin", "MISE_OFFLINE": "0"], home: root)
         XCTAssertEqual(user.childEnvironment["MISE_OFFLINE"], "0")
     }
+    func testSearchPathsCoverManagersWithoutMise() throws {
+        let root = try temp()
+        for version in ["v18.20.0", "v22.3.0", "v9.0.0"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(".nvm/versions/node/\(version)/bin"), withIntermediateDirectories: true)
+        }
+        let defaults = CLIResolver(environment: ["PATH": "/first"], home: root).searchPaths
+        XCTAssertEqual(defaults.first, "/first")
+        for expected in [".asdf/shims", ".volta/bin", "Library/pnpm", ".cargo/bin", ".claude/local", ".local/share/mise/shims"] {
+            XCTAssertTrue(defaults.contains(root.appendingPathComponent(expected).path))
+        }
+        XCTAssertTrue(defaults.contains("/opt/local/bin"))
+        let nvm = defaults.filter { $0.contains("/.nvm/versions/node/") }.map { URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent }
+        XCTAssertEqual(nvm, ["v22.3.0", "v18.20.0", "v9.0.0"])
+        XCTAssertEqual(defaults.suffix(4), ["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+        let custom = CLIResolver(environment: ["PATH": "", "MISE_DATA_DIR": "/m", "ASDF_DATA_DIR": "/a", "VOLTA_HOME": "/v",
+                                               "PNPM_HOME": "/p", "CARGO_HOME": "/c", "BUN_INSTALL": "/b"], home: root).searchPaths
+        for expected in ["/m/shims", "/a/shims", "/v/bin", "/p", "/c/bin", "/b/bin"] { XCTAssertTrue(custom.contains(expected)) }
+        XCTAssertFalse(custom.contains(root.appendingPathComponent(".asdf/shims").path))
+    }
+    func testFindSkipsCustomMiseShims() throws {
+        let root = try temp(), shims = root.appendingPathComponent("m/shims"), bin = root.appendingPathComponent("bin")
+        for dir in [shims, bin] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let tool = dir.appendingPathComponent("deck-test-tool")
+            try Data("#!/bin/sh\n".utf8).write(to: tool); try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        }
+        let resolver = CLIResolver(environment: ["PATH": shims.path + ":" + bin.path, "MISE_DATA_DIR": root.appendingPathComponent("m").path], home: root)
+        XCTAssertEqual(try resolver.find("deck-test-tool", useMise: false).path, bin.appendingPathComponent("deck-test-tool").path)
+    }
     func testBashInstallPreservesLoginProfilePrecedence() throws {
         for name in [".bash_profile", ".bash_login", ".profile"] {
             let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root.appendingPathComponent("app"), home: root))

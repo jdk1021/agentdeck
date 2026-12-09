@@ -126,7 +126,7 @@ public final class AccountManager: @unchecked Sendable {
         try update(provider) { registry in
             guard let account = registry.accounts.first(where: { $0.id == id }), !account.primary else { throw DeckError.message("The existing primary account is preserved") }
             registry.accounts.removeAll { $0.id == id }
-            if registry.active == id { registry.active = registry.accounts.first!.id }
+            if registry.active == id { registry.active = registry.accounts.first(where: \.primary)?.id ?? registry.accounts.first?.id ?? "primary" }
             registry.alert = ""
             // Keep the home and Keychain item for sessions already using it. `recover` can reattach it.
             let retired = store.paths.accounts.appendingPathComponent("retired-\(provider.id)-\(id).json")

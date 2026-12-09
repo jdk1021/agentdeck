@@ -76,9 +76,11 @@ public struct UsageRecord: Identifiable, Sendable {
     public var accounts: [JSONValue] { raw["accounts"].array }
     public var fetchedAt: Date? { raw["limitsFetchedAt"].double.map { Date(timeIntervalSince1970: $0 / 1000) } }
     public var updatedAt: Date? { DeckDate.parse(raw["updatedAt"].string) }
-    public var isStale: Bool {
-        raw["limitsStale"].bool || raw["collectorFailed"].bool ||
-        ((!limits.isEmpty || !raw["balance"].object.isEmpty) && fetchedAt.map { Date().timeIntervalSince($0) > 1800 } == true)
+    public var isStale: Bool { isStale(at: Date()) }
+    public func isStale(at now: Date) -> Bool {
+        if raw["limitsStale"].bool || raw["collectorFailed"].bool { return true }
+        guard let fetchedAt, now.timeIntervalSince(fetchedAt) > 1800 else { return false }
+        return !limits.isEmpty || !raw["balance"].object.isEmpty
     }
     public var status: String { raw["usageStatusText"].string }
     public var authHelp: String { raw["authHelpText"].string }

@@ -142,6 +142,25 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try store.settings().refreshInterval, 120)
         XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: store.settingsURL.path)[.posixPermissions] as? Int), 0o600)
     }
+    func testOneUnreadableUsageFileDoesNotHideTheOthers() throws {
+        let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root))
+        try store.write(JSONValue.object(["schemaVersion": .number(1), "id": .string("claude"), "name": .string("Claude")]),
+                        to: store.paths.usage.appendingPathComponent("claude.json"))
+        try Data("{broken".utf8).write(to: store.paths.usage.appendingPathComponent("stray.json"))
+        XCTAssertEqual(try store.records().map(\.id), ["claude"])
+    }
+    func testStalenessUsesTheGivenClockAndDatesParse() throws {
+        let fetched = Date(timeIntervalSince1970: 1_000_000)
+        let record = try UsageRecord(raw: .object(["schemaVersion": .number(1), "id": .string("claude"), "name": .string("Claude"),
+            "limitsFetchedAt": .number(fetched.timeIntervalSince1970 * 1000),
+            "limits": .array([.object(["label": .string("5h"), "percent": .number(0.5)])])]))
+        XCTAssertFalse(record.isStale(at: fetched.addingTimeInterval(1700)))
+        XCTAssertTrue(record.isStale(at: fetched.addingTimeInterval(1900)))
+        XCTAssertEqual(DeckDate.parse("2026-01-02T03:04:05Z")?.timeIntervalSince1970, 1767323045)
+        XCTAssertEqual(DeckDate.parse("2026-01-02T03:04:05.500Z")?.timeIntervalSince1970, 1767323045.5)
+        XCTAssertNil(DeckDate.parse(""))
+        XCTAssertEqual(DeckDate.parse(DeckDate.string(from: fetched)), fetched)
+    }
     func testSettingsProjectionStartsOnlyWhenACopyIsMissing() throws {
         let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root.appendingPathComponent("app"), home: root))
         let runtimeRoot = root.appendingPathComponent("runtime"), python = runtimeRoot.appendingPathComponent("python/bin/python3")

@@ -56,9 +56,11 @@ public final class DiskStore: @unchecked Sendable {
         var s = settings; s.refreshInterval = min(3600, max(30, s.refreshInterval))
         try locked(settingsURL) { try write(s, to: settingsURL) }
     }
+    /// One unreadable file (a stray or foreign .json) must not hide every other provider; it is skipped
+    /// and is replaced by that collector's next successful run.
     public func records() throws -> [UsageRecord] {
         try FileManager.default.contentsOfDirectory(at: paths.usage, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }.map { try UsageRecord(data: Data(contentsOf: $0)) }
+            .filter { $0.pathExtension == "json" }.compactMap { try? UsageRecord(data: Data(contentsOf: $0)) }
     }
     public func restore(_ url: URL) throws {
         guard url.standardizedFileURL.path.hasPrefix(paths.root.standardizedFileURL.path + "/") else { throw DeckError.message("Not app-owned state") }

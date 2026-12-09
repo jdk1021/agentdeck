@@ -98,14 +98,20 @@ public struct CLIResolver: Sendable {
                      "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         return ((environment["PATH"] ?? "").components(separatedBy: ":") + paths).filter { !$0.isEmpty }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
+    /// Environment handed to launched agents and their sign-ins. Only PATH is widened; AgentDeck's own
+    /// lookup settings (such as MISE_OFFLINE) must not leak into the user's agent sessions.
     public var childEnvironment: [String: String] {
-        var env = environment; env["PATH"] = searchPaths.joined(separator: ":"); env["MISE_OFFLINE"] = "1"; return env
+        var env = environment; env["PATH"] = searchPaths.joined(separator: ":"); return env
+    }
+    /// For AgentDeck's internal helpers only: mise answers from local state, without network lookups.
+    public var helperEnvironment: [String: String] {
+        var env = childEnvironment; env["MISE_OFFLINE"] = "1"; return env
     }
     public func find(_ name: String, useMise: Bool = true) throws -> URL {
         guard name.range(of: #"^[a-zA-Z0-9._+-]+$"#, options: .regularExpression) != nil else { throw DeckError.message("Invalid executable name") }
         let fm = FileManager.default
         if useMise, name != "mise", let mise = try? find("mise", useMise: false),
-           let result = try? ChildProcess.run(mise, ["which", name], environment: childEnvironment, timeout: 12), result.status == 0,
+           let result = try? ChildProcess.run(mise, ["which", name], environment: helperEnvironment, timeout: 12), result.status == 0,
            let path = String(data: result.stdout, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
            path.hasPrefix("/"), fm.isExecutableFile(atPath: path), !isWrapper(URL(fileURLWithPath: path)) {
             return URL(fileURLWithPath: path)
@@ -145,7 +151,7 @@ public struct CollectorRuntime: Sendable {
         guard result.status == 0 else { throw DeckError.message("Collectors require Python 3.11 or later") }
     }
     public func environment(store: DiskStore, resolver: CLIResolver) -> [String: String] {
-        var env = ProviderSecrets.environment(resolver.childEnvironment)
+        var env = ProviderSecrets.environment(resolver.helperEnvironment)
         env["AGENTDECK_RUNTIME"] = root.path
         env["AGENTDECK_MACOS"] = "1"
         if ProcessInfo.processInfo.environment["AGENTDECK_FIXTURE_MODE"] == "1" { env["AGENTDECK_MACOS"] = "0" }

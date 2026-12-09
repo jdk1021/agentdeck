@@ -179,6 +179,15 @@ final class CoreTests: XCTestCase {
         let answer = try ChildProcess.run(URL(fileURLWithPath: "/bin/zsh"), ["-c", "print -r -- " + quoted])
         XCTAssertEqual(String(decoding: answer.stdout, as: UTF8.self), "a b'$(touch /tmp/not-executed)\n")
     }
+    func testAgentEnvironmentDoesNotInheritHelperSettings() throws {
+        let root = try temp()
+        let resolver = CLIResolver(environment: ["PATH": "/usr/bin", "KEEP_ME": "1"], home: root)
+        XCTAssertNil(resolver.childEnvironment["MISE_OFFLINE"])
+        XCTAssertEqual(resolver.childEnvironment["KEEP_ME"], "1")
+        XCTAssertEqual(resolver.helperEnvironment["MISE_OFFLINE"], "1")
+        let user = CLIResolver(environment: ["PATH": "/usr/bin", "MISE_OFFLINE": "0"], home: root)
+        XCTAssertEqual(user.childEnvironment["MISE_OFFLINE"], "0")
+    }
     func testBashInstallPreservesLoginProfilePrecedence() throws {
         for name in [".bash_profile", ".bash_login", ".profile"] {
             let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root.appendingPathComponent("app"), home: root))

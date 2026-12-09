@@ -73,7 +73,7 @@ public final class AccountManager: @unchecked Sendable {
         try projectSettings(provider, primary: primary, target: target, refresh: false)
     }
     private func projectSettings(_ provider: Provider, primary: URL, target: URL, refresh: Bool) throws {
-        var env = resolver.childEnvironment
+        var env = resolver.helperEnvironment
         env["HOME"] = store.paths.home.path
         env.removeValue(forKey: "PYTHONPATH"); env.removeValue(forKey: "PYTHONHOME"); env["PYTHONDONTWRITEBYTECODE"] = "1"
         let args = ["-B", runtime.root.appendingPathComponent("project-settings.py").path] + (refresh ? ["--refresh"] : []) + [provider.id, primary.path, target.path]

@@ -1,43 +1,43 @@
 {
-  "tag": "v4.5.0",
-  "commit": "ac2690cd7be4f47e4a255f5e2e78d904d436b068",
-  "latestStable": "v4.5.0",
+  "tag": "v4.6.0",
+  "commit": "1b37ae97a9c2f52ed8ad156182f6b6505175d10e",
+  "latestStable": "v4.6.0",
   "collectors": [
     {
       "id": "agy",
-      "name": "Antigravity",
+      "name": "Gemini",
       "path": "bin/agentdeck-collect-agy",
-      "sha256": "dd3d3736a1ed44a25119ddbc80fdaa18dba603c1561d79d2f2baf0218f6d886b"
+      "sha256": "2e94db841af41b1f6cd427d8be3f473168ebac4c9bb757641f7278f01d824446"
     },
     {
       "id": "claude",
-      "name": "Claude Code",
+      "name": "Claude",
       "path": "bin/agentdeck-collect-claude",
-      "sha256": "7e27cba7be0725b6e37c9e88d8d206ac942ece8196283cb079568457ff8ff1c2"
+      "sha256": "9b3be6d4a64ce08171349835c009fd81df87136a4b6ca403af78e49848e1298e"
     },
     {
       "id": "codex",
       "name": "Codex",
       "path": "bin/agentdeck-collect-codex",
-      "sha256": "2f57f4095d2f4548754b4b86caa7bf9d68e4281836b6fd8652bef38fce09d219"
+      "sha256": "62f2f254e3e1e5fcc800c76098a0001853261db5c46f928167dd05c21e8e65f4"
     },
     {
       "id": "copilot",
       "name": "GitHub Copilot",
       "path": "bin/agentdeck-collect-copilot",
-      "sha256": "085b7b87abf8e41a7347cd7ec37ce9d900cb0119f49bccafdd0476d45fc68967"
+      "sha256": "089b0e7ca4a4d53932559901a8862c546b6ac222d4a5236d84c5db685d9a980e"
     },
     {
       "id": "cursor",
       "name": "Cursor",
       "path": "bin/agentdeck-collect-cursor",
-      "sha256": "a864ac2c61ebd140a4f0f13a4197777f4ef0c1d0506e2d74e7f9391c4381d074"
+      "sha256": "2a2a0b9d5d2d58d5f4a40534cede93cd1f9e1b7e4dbb92cc8c55471ff8610d91"
     },
     {
       "id": "deepseek",
       "name": "DeepSeek",
       "path": "bin/agentdeck-collect-deepseek",
-      "sha256": "337687045d953a6ca1302f9a82911281b27efe65db2a8d3d065805178c4eee5c"
+      "sha256": "1f1baf36dbca7b312339f390a6f37cb58fa067e2b94d4293124032ac62f5a1d1"
     },
     {
       "id": "devin",
@@ -49,19 +49,19 @@
       "id": "fireworks",
       "name": "Fireworks",
       "path": "bin/agentdeck-collect-fireworks",
-      "sha256": "c3e15e3af745beeb1814a03e3a6d0a08a2bd4fd38474f29dd5858ce40b75ea48"
+      "sha256": "fdd2b2f69c7012f3401442050f30e8022cce96bfa266e0ad880fd7bbbf946cf0"
     },
     {
       "id": "grok",
       "name": "Grok",
       "path": "bin/agentdeck-collect-grok",
-      "sha256": "152ef80ff98358b265d38efb17c10d41b7fc4ab832405ca43fa87d93bf449593"
+      "sha256": "628459d34db629aad362e2ac927db75d364eb86d6ee2c5797b129467f9a2cabb"
     },
     {
       "id": "grokbot",
       "name": "Grok Bot",
       "path": "bin/agentdeck-collect-grokbot",
-      "sha256": "5e199aec383bdf67f11b50567314508ca3518ae423dfaaabb9d58f15462769ed"
+      "sha256": "03a5196c01de95ff57bc19f1584ea2b8afd42a982b3d75ee5b609568a878b215"
     },
     {
       "id": "hermes",
@@ -73,7 +73,7 @@
       "id": "kimchi",
       "name": "Kimchi",
       "path": "bin/agentdeck-collect-kimchi",
-      "sha256": "507ea1e3dcc79875bd936044f86d40126fb57def8767e289f39d413a55fc421e"
+      "sha256": "66ef670b0be3c9b3124912d1b49d59b72f49078e3cc768f716a177b3604880a9"
     },
     {
       "id": "kimi",
@@ -85,13 +85,13 @@
       "id": "local",
       "name": "Local models",
       "path": "bin/agentdeck-collect-local",
-      "sha256": "a78200d8fa5f3ac004b9686e6744c48d7f193314a517cb3b18333598ac0cde27"
+      "sha256": "ab166ae7889852361a80cfac80d67462176e6799a2039637f2edd5b090bada99"
     },
     {
       "id": "minimax",
       "name": "MiniMax",
       "path": "bin/agentdeck-collect-minimax",
-      "sha256": "0c3d77783e015a0e0ffcba9e2142713dfad8e56ea8aa7aabadca61623604ce5b"
+      "sha256": "8cc10c29f1704b906b4744433fd4a61fb7ace97b397e78acf0b7fc8719079c76"
     },
     {
       "id": "muse",
@@ -103,7 +103,7 @@
       "id": "ollama",
       "name": "Ollama Cloud",
       "path": "bin/agentdeck-collect-ollama",
-      "sha256": "d891624244410cf9057ed774c3d7d829c73f0fe1f19c376f3e3081aefc48892e"
+      "sha256": "cfc41e659aec9236c9fbe295e48f3af2c91e791b6ea9dd45fd5b3b6e0a1b095c"
     },
     {
       "id": "opencode",
@@ -115,19 +115,19 @@
       "id": "openrouter",
       "name": "OpenRouter",
       "path": "bin/agentdeck-collect-openrouter",
-      "sha256": "7609cf8184c12c32719173961115a9aaafcad021af8f68f5579a290631ef4d96"
+      "sha256": "3b25de6b5eb915e7d72acb1498558ad730d62c7b19e439a88cc9481ec44d709b"
     },
     {
       "id": "qwen",
       "name": "Qwen Code",
       "path": "bin/agentdeck-collect-qwen",
-      "sha256": "a0deedde64465b69cafa5364788866977d399e4b84d84b0026ea88ad98248ca2"
+      "sha256": "5526c074a4e60f08fa828ebeaa03fefb61485c1c7ae0def245ab2660971a290d"
     },
     {
       "id": "synthetic",
       "name": "Synthetic",
       "path": "bin/agentdeck-collect-synthetic",
-      "sha256": "63d8d9eead30018478162fe1aeb38fce191fb78b29c4015f690dcb05677c0159"
+      "sha256": "af63043d7ae225fb5d544b3211f1ab73d8c26c378b45da0f1c444203d96222a5"
     },
     {
       "id": "vibe",
@@ -139,7 +139,7 @@
       "id": "zai",
       "name": "Z.ai",
       "path": "bin/agentdeck-collect-zai",
-      "sha256": "7159cebdf624a07a924a7209f9c61936bdec574f4303576bdf12fe01704fad23"
+      "sha256": "33b4279f6647c458af9b4351e9c8aff16cce8594eec790c618cbb9fded26f068"
     }
   ],
   "repositoryID": 994093166,

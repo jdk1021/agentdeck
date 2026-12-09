@@ -688,6 +688,9 @@ struct SettingsPanel: View {
     @State private var loginAtLaunch = SMAppService.mainApp.status == .enabled
     @State private var message = ""
     @State private var integrationShell: IntegrationShell = .zsh
+    // Edited locally and applied on Return, Choose… or close: saving each keystroke would let a refresh
+    // export to (and create) a half-typed folder.
+    @State private var syncDraft: String?
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -700,6 +703,8 @@ struct SettingsPanel: View {
                 }
                 section("macOS") {
                     switchRow("Launch at login", $loginAtLaunch).onChange(of: loginAtLaunch) { _, value in
+                        // Resetting the toggle after a failure calls this again; act only on a real change.
+                        guard value != (SMAppService.mainApp.status == .enabled) else { return }
                         model.perform { if value { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
                         loginAtLaunch = SMAppService.mainApp.status == .enabled
                     }
@@ -730,10 +735,12 @@ struct SettingsPanel: View {
                 .disabled(model.demo)
                 section("Usage across devices (optional)") {
                     HStack {
-                        TextField("Sync folder — empty keeps everything on this Mac", text: $model.settings.syncDirectory).textFieldStyle(.roundedBorder)
+                        TextField("Sync folder — empty keeps everything on this Mac", text: Binding(
+                            get: { syncDraft ?? model.settings.syncDirectory }, set: { syncDraft = $0 }))
+                            .textFieldStyle(.roundedBorder).onSubmit(applySyncFolder)
                         Button("Choose…") {
                             let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
-                            if panel.runModal() == .OK, let path = panel.url?.path { model.settings.syncDirectory = path }
+                            if panel.runModal() == .OK, let path = panel.url?.path { syncDraft = path; applySyncFolder() }
                         }.buttonStyle(DeckButtonStyle(kind: .secondary))
                     }
                     note("Only usage statistics are exported. Sign-ins, account details and conversations never leave this Mac.")
@@ -771,6 +778,14 @@ struct SettingsPanel: View {
         .onChange(of: model.settings.notifications) { _, _ in model.saveSettings() }
         .onChange(of: model.settings.syncDirectory) { _, _ in model.saveSettings() }
         .onChange(of: model.settings.disabledProviders) { _, _ in model.saveSettings() }
+        .onDisappear(perform: applySyncFolder)
+    }
+    func applySyncFolder() {
+        guard let draft = syncDraft else { return }
+        syncDraft = nil
+        let path = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = path.isEmpty ? "" : URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+        if value != model.settings.syncDirectory { model.settings.syncDirectory = value }
     }
     func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         DeckCard {

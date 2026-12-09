@@ -27,14 +27,30 @@ public actor CollectorService {
         let chosen = providers.filter { !settings.disabledProviders.contains($0.id) && (only == nil || only!.contains($0.id)) }
         let store = self.store, runtime = self.runtime, resolver = self.resolver
         let refreshStamp = String(Int(Date().timeIntervalSince1970 * 1000))
+        // One environment per refresh: it reads every stored key from the Keychain and resolves codex
+        // (a `mise which` process), which must not repeat for each of the collectors.
+        var environment = runtime.environment(store: store, resolver: resolver)
+        environment["AGENTDECK_REFRESH_AT"] = refreshStamp
+        environment["PATH"] = runtime.root.appendingPathComponent("tools").path + ":" + (environment["PATH"] ?? "")
+        let shared = environment
+        // Collectors block on a child process for up to 110 s, so they run on GCD threads instead of
+        // occupying Swift's small cooperative pool.
+        func collect(_ provider: Provider) async {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global(qos: .utility).async {
+                    Self.collect(provider, store: store, runtime: runtime, environment: shared, force: force, limitsOnly: limitsOnly)
+                    done.resume()
+                }
+            }
+        }
         // Bound concurrency: local indexes are shared under flock, and each RPC can run a CLI.
         await withTaskGroup(of: Void.self) { group in
             var iterator = chosen.makeIterator()
             for _ in 0..<min(4, chosen.count) {
-                if let provider = iterator.next() { group.addTask { Self.collect(provider, store: store, runtime: runtime, resolver: resolver, force: force, limitsOnly: limitsOnly, stamp: refreshStamp) } }
+                if let provider = iterator.next() { group.addTask { await collect(provider) } }
             }
             while await group.next() != nil {
-                if let provider = iterator.next() { group.addTask { Self.collect(provider, store: store, runtime: runtime, resolver: resolver, force: force, limitsOnly: limitsOnly, stamp: refreshStamp) } }
+                if let provider = iterator.next() { group.addTask { await collect(provider) } }
             }
         }
         var events: [DeckEvent] = []
@@ -66,14 +82,10 @@ public actor CollectorService {
         return RefreshResult(records: records, events: events)
     }
     private nonisolated static func collect(_ provider: Provider, store: DiskStore, runtime: CollectorRuntime,
-                                           resolver: CLIResolver, force: Bool, limitsOnly: Bool, stamp: String) {
+                                           environment env: [String: String], force: Bool, limitsOnly: Bool) {
         let file = store.paths.usage.appendingPathComponent(provider.id + ".json")
         do {
             try store.locked(file) {
-                var env = runtime.environment(store: store, resolver: resolver)
-                env["AGENTDECK_REFRESH_AT"] = stamp
-                let rg = runtime.root.appendingPathComponent("tools")
-                env["PATH"] = rg.path + ":" + (env["PATH"] ?? "")
                 // -B: never write bytecode into the signed app bundle.
                 var args = ["-B", runtime.root.appendingPathComponent("bin/agentdeck-collect-" + provider.id).path]
                 if force { args.append("--force") }; if limitsOnly { args.append("--limits-only") }

@@ -50,11 +50,20 @@ public struct UsageLimit: Equatable, Sendable, Identifiable {
 }
 
 public enum DeckDate {
+    // ISO8601DateFormatter is thread-safe; creating one per call is costly, and limits are parsed on every redraw.
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return formatter
+    }()
+    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
     public static func parse(_ string: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: string) ?? ISO8601DateFormatter().date(from: string)
+        guard !string.isEmpty else { return nil }
+        return fractional.date(from: string) ?? plain.date(from: string)
     }
+    public static func string(from date: Date) -> String { plain.string(from: date) }
+}
+
+public enum ClaudeUsageRecovery: Equatable, Sendable {
+    case openClaude, signIn
 }
 
 public struct UsageRecord: Identifiable, Sendable {
@@ -67,12 +76,26 @@ public struct UsageRecord: Identifiable, Sendable {
     public var accounts: [JSONValue] { raw["accounts"].array }
     public var fetchedAt: Date? { raw["limitsFetchedAt"].double.map { Date(timeIntervalSince1970: $0 / 1000) } }
     public var updatedAt: Date? { DeckDate.parse(raw["updatedAt"].string) }
-    public var isStale: Bool {
-        raw["limitsStale"].bool || raw["collectorFailed"].bool ||
-        ((!limits.isEmpty || !raw["balance"].object.isEmpty) && fetchedAt.map { Date().timeIntervalSince($0) > 1800 } == true)
+    public var isStale: Bool { isStale(at: Date()) }
+    public func isStale(at now: Date) -> Bool {
+        if raw["limitsStale"].bool || raw["collectorFailed"].bool { return true }
+        guard let fetchedAt, now.timeIntervalSince(fetchedAt) > 1800 else { return false }
+        return !limits.isEmpty || !raw["balance"].object.isEmpty
     }
     public var status: String { raw["usageStatusText"].string }
     public var authHelp: String { raw["authHelpText"].string }
+    public var claudeUsageRecovery: ClaudeUsageRecovery? {
+        guard id == "claude" else { return nil }
+        switch status {
+        case "Limits paused": return .openClaude
+        case "Sign-in expired": return .signIn
+        default: return nil
+        }
+    }
+    public var activeAccountID: String? {
+        guard let id = accounts.first(where: { $0["active"].bool })?["id"].string, !id.isEmpty else { return nil }
+        return id
+    }
     public var peak: Double? { limits.map { $0.level(at: Date()) }.max() }
     public init(raw: JSONValue) throws {
         guard !raw["id"].string.isEmpty, !raw["name"].string.isEmpty,

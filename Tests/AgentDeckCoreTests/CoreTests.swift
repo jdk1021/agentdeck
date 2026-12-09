@@ -142,6 +142,44 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try store.settings().refreshInterval, 120)
         XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: store.settingsURL.path)[.posixPermissions] as? Int), 0o600)
     }
+    func testOneUnreadableUsageFileDoesNotHideTheOthers() throws {
+        let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root))
+        try store.write(JSONValue.object(["schemaVersion": .number(1), "id": .string("claude"), "name": .string("Claude")]),
+                        to: store.paths.usage.appendingPathComponent("claude.json"))
+        try Data("{broken".utf8).write(to: store.paths.usage.appendingPathComponent("stray.json"))
+        XCTAssertEqual(try store.records().map(\.id), ["claude"])
+    }
+    func testStalenessUsesTheGivenClockAndDatesParse() throws {
+        let fetched = Date(timeIntervalSince1970: 1_000_000)
+        let record = try UsageRecord(raw: .object(["schemaVersion": .number(1), "id": .string("claude"), "name": .string("Claude"),
+            "limitsFetchedAt": .number(fetched.timeIntervalSince1970 * 1000),
+            "limits": .array([.object(["label": .string("5h"), "percent": .number(0.5)])])]))
+        XCTAssertFalse(record.isStale(at: fetched.addingTimeInterval(1700)))
+        XCTAssertTrue(record.isStale(at: fetched.addingTimeInterval(1900)))
+        XCTAssertEqual(DeckDate.parse("2026-01-02T03:04:05Z")?.timeIntervalSince1970, 1767323045)
+        XCTAssertEqual(DeckDate.parse("2026-01-02T03:04:05.500Z")?.timeIntervalSince1970, 1767323045.5)
+        XCTAssertNil(DeckDate.parse(""))
+        XCTAssertEqual(DeckDate.parse(DeckDate.string(from: fetched)), fetched)
+    }
+    func testSettingsProjectionStartsOnlyWhenACopyIsMissing() throws {
+        let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root.appendingPathComponent("app"), home: root))
+        let runtimeRoot = root.appendingPathComponent("runtime"), python = runtimeRoot.appendingPathComponent("python/bin/python3")
+        try FileManager.default.createDirectory(at: python.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: runtimeRoot.appendingPathComponent("inventory.json"))
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: python); try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
+        let manager = AccountManager(store: store, runtime: try CollectorRuntime(root: runtimeRoot), resolver: CLIResolver(environment: [:], home: root))
+        let claude = try JSONDecoder().decode(Provider.self, from: Data(#"{"id":"claude","name":"Claude"}"#.utf8))
+        let primary = root.appendingPathComponent(".claude"), target = root.appendingPathComponent("second")
+        try FileManager.default.createDirectory(at: primary, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        XCTAssertFalse(manager.settingsProjectionNeeded(claude, primary: primary, target: target))
+        try Data("{}".utf8).write(to: root.appendingPathComponent(".claude.json"))
+        XCTAssertTrue(manager.settingsProjectionNeeded(claude, primary: primary, target: target))
+        try Data("{}".utf8).write(to: target.appendingPathComponent(".claude.json"))
+        XCTAssertFalse(manager.settingsProjectionNeeded(claude, primary: primary, target: target))
+        try Data("{}".utf8).write(to: primary.appendingPathComponent("settings.json"))
+        XCTAssertTrue(manager.settingsProjectionNeeded(claude, primary: primary, target: target))
+    }
     func testConcurrentStateChangesAreSerialized() throws {
         let root = try temp(), store = try DiskStore(paths: DeckPaths(root: root)), file = root.appendingPathComponent("counter.json")
         try store.write(0, to: file)
@@ -178,6 +216,44 @@ final class CoreTests: XCTestCase {
         let quoted = ShellQuote.quote("a b'$(touch /tmp/not-executed)")
         let answer = try ChildProcess.run(URL(fileURLWithPath: "/bin/zsh"), ["-c", "print -r -- " + quoted])
         XCTAssertEqual(String(decoding: answer.stdout, as: UTF8.self), "a b'$(touch /tmp/not-executed)\n")
+    }
+    func testAgentEnvironmentDoesNotInheritHelperSettings() throws {
+        let root = try temp()
+        let resolver = CLIResolver(environment: ["PATH": "/usr/bin", "KEEP_ME": "1"], home: root)
+        XCTAssertNil(resolver.childEnvironment["MISE_OFFLINE"])
+        XCTAssertEqual(resolver.childEnvironment["KEEP_ME"], "1")
+        XCTAssertEqual(resolver.helperEnvironment["MISE_OFFLINE"], "1")
+        let user = CLIResolver(environment: ["PATH": "/usr/bin", "MISE_OFFLINE": "0"], home: root)
+        XCTAssertEqual(user.childEnvironment["MISE_OFFLINE"], "0")
+    }
+    func testSearchPathsCoverManagersWithoutMise() throws {
+        let root = try temp()
+        for version in ["v18.20.0", "v22.3.0", "v9.0.0"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(".nvm/versions/node/\(version)/bin"), withIntermediateDirectories: true)
+        }
+        let defaults = CLIResolver(environment: ["PATH": "/first"], home: root).searchPaths
+        XCTAssertEqual(defaults.first, "/first")
+        for expected in [".asdf/shims", ".volta/bin", "Library/pnpm", ".cargo/bin", ".claude/local", ".local/share/mise/shims"] {
+            XCTAssertTrue(defaults.contains(root.appendingPathComponent(expected).path))
+        }
+        XCTAssertTrue(defaults.contains("/opt/local/bin"))
+        let nvm = defaults.filter { $0.contains("/.nvm/versions/node/") }.map { URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent }
+        XCTAssertEqual(nvm, ["v22.3.0", "v18.20.0", "v9.0.0"])
+        XCTAssertEqual(defaults.suffix(4), ["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+        let custom = CLIResolver(environment: ["PATH": "", "MISE_DATA_DIR": "/m", "ASDF_DATA_DIR": "/a", "VOLTA_HOME": "/v",
+                                               "PNPM_HOME": "/p", "CARGO_HOME": "/c", "BUN_INSTALL": "/b"], home: root).searchPaths
+        for expected in ["/m/shims", "/a/shims", "/v/bin", "/p", "/c/bin", "/b/bin"] { XCTAssertTrue(custom.contains(expected)) }
+        XCTAssertFalse(custom.contains(root.appendingPathComponent(".asdf/shims").path))
+    }
+    func testFindSkipsCustomMiseShims() throws {
+        let root = try temp(), shims = root.appendingPathComponent("m/shims"), bin = root.appendingPathComponent("bin")
+        for dir in [shims, bin] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let tool = dir.appendingPathComponent("deck-test-tool")
+            try Data("#!/bin/sh\n".utf8).write(to: tool); try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        }
+        let resolver = CLIResolver(environment: ["PATH": shims.path + ":" + bin.path, "MISE_DATA_DIR": root.appendingPathComponent("m").path], home: root)
+        XCTAssertEqual(try resolver.find("deck-test-tool", useMise: false).path, bin.appendingPathComponent("deck-test-tool").path)
     }
     func testBashInstallPreservesLoginProfilePrecedence() throws {
         for name in [".bash_profile", ".bash_login", ".profile"] {
@@ -257,6 +333,79 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(String(decoding: result.stdout, as: UTF8.self), "done\n")
         XCTAssertTrue(Date().timeIntervalSince(quick) < 5)
         XCTAssertEqual(try ChildProcess.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "exit 3"]).status, 3)
+    }
+    func testClaudeUsageRecoveryDistinguishesExpiryAndSelectsActiveAccount() throws {
+        func record(_ status: String, provider: String = "claude") throws -> UsageRecord {
+            try UsageRecord(raw: .object([
+                "schemaVersion": .number(1), "id": .string(provider), "name": .string(provider),
+                "usageStatusText": .string(status), "limitsStale": .bool(true),
+                "accounts": .array([
+                    .object(["id": .string("primary"), "active": .bool(false)]),
+                    .object(["id": .string("work"), "active": .bool(true)])
+                ])
+            ]))
+        }
+        let paused = try record("Limits paused")
+        XCTAssertEqual(paused.claudeUsageRecovery, .openClaude)
+        XCTAssertEqual(paused.activeAccountID, "work")
+        XCTAssertEqual(try record("Sign-in expired").claudeUsageRecovery, .signIn)
+        XCTAssertNil(try record("Claude limits unavailable").claudeUsageRecovery)
+        XCTAssertNil(try record("Limits paused", provider: "cursor").claudeUsageRecovery)
+    }
+    func testClaudePlaceholderExplainsRepairForBothLaunchPaths() throws {
+        let root = try temp().appendingPathComponent("quoted ' path")
+        let package = root.appendingPathComponent("lib/node_modules/@anthropic-ai/claude-code")
+        let executable = package.appendingPathComponent("bin/claude.exe")
+        try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("echo \"Error: claude native binary not installed.\" >&2\nexit 1\n".utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let installer = package.appendingPathComponent("install.cjs")
+        try Data().write(to: installer)
+        let binary = root.appendingPathComponent("claude")
+        try FileManager.default.createSymbolicLink(at: binary, withDestinationURL: executable)
+        let environment = ["PATH": "/usr/bin:/bin", "PRIVATE_TEST_TOKEN": "private-environment-value"]
+        let launchers: [() throws -> Void] = [
+            { _ = try SessionLauncher.runInteractive(binary: binary, arguments: ["private-argument-value"], environment: environment) },
+            { try SessionLauncher.execute(binary: binary, arguments: ["private-argument-value"], environment: environment) }
+        ]
+        for launch in launchers {
+            var message = ""
+            do { try launch() } catch { message = error.localizedDescription }
+            XCTAssertTrue(message.contains("Exec format error (errno \(ENOEXEC))"))
+            XCTAssertTrue(message.contains("Executable: \(binary.path)"))
+            XCTAssertTrue(message.contains("Resolved executable: \(executable.path)"))
+            XCTAssertTrue(message.contains("Error: claude native binary not installed."))
+            XCTAssertTrue(message.contains("node \(ShellQuote.quote(installer.path))"))
+            XCTAssertTrue(message.contains("allow_builds = [\"@anthropic-ai/claude-code\"]"))
+            XCTAssertFalse(message.contains("private-argument-value"))
+            XCTAssertFalse(message.contains("private-environment-value"))
+        }
+    }
+    func testGenericLaunchFailuresExplainFormatPathAndPermissions() throws {
+        let binary = try temp().appendingPathComponent("other-cli")
+        try Data("invalid executable contents\n".utf8).write(to: binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        var message = ""
+        do { _ = try SessionLauncher.runInteractive(binary: binary, arguments: [], environment: [:]) }
+        catch { message = error.localizedDescription }
+        XCTAssertTrue(message.contains("Executable: \(binary.path)"))
+        XCTAssertTrue(message.contains("errno \(ENOEXEC)"))
+        XCTAssertTrue(message.contains("missing its shebang"))
+        XCTAssertFalse(message.contains("allow_builds"))
+        XCTAssertFalse(message.contains("invalid executable contents"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: binary.path)
+        message = ""
+        do { _ = try SessionLauncher.runInteractive(binary: binary, arguments: [], environment: [:]) }
+        catch { message = error.localizedDescription }
+        XCTAssertTrue(message.contains("errno \(EACCES)"))
+        XCTAssertTrue(message.contains("Check execute permissions"))
+        let missing = binary.deletingLastPathComponent().appendingPathComponent("missing-cli")
+        message = ""
+        do { _ = try SessionLauncher.runInteractive(binary: missing, arguments: [], environment: [:]) }
+        catch { message = error.localizedDescription }
+        XCTAssertTrue(message.contains("Executable: \(missing.path)"))
+        XCTAssertTrue(message.contains("errno \(ENOENT)"))
+        XCTAssertTrue(message.contains("script interpreter is missing"))
     }
     /// Swift's cooperative pool threads block SIGWINCH; agents launched from there must still receive
     /// terminal resizes, otherwise they keep their startup width forever.

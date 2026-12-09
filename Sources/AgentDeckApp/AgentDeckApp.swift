@@ -50,8 +50,8 @@ struct MenuBarLabel: View {
     var body: some View {
         Image(nsImage: model.menuStatus.image)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("AgentDeck, \(model.menuStatus.description)")
-        .help(model.menuStatus.description)
+        .accessibilityLabel("AgentDeck, \(model.menuStatusDescription)")
+        .help(model.menuStatusDescription)
         .onAppear {
             guard !handledLaunch else { return }
             handledLaunch = true
@@ -86,6 +86,7 @@ final class DeckModel: ObservableObject {
     private(set) var service: CollectorService?
     private(set) var accounts: AccountManager?
     private var timer: Task<Void, Never>?
+    private var claudeRecoveryTask: Task<Void, Never>?
     private var watchers: [DispatchSourceFileSystemObject] = []
     private var keyObserver: NSObjectProtocol?
     private var lastFull = Date.distantPast
@@ -150,6 +151,12 @@ final class DeckModel: ObservableObject {
         if ready.contains(where: \.isStale) { return .stale }
         return .normal
     }
+    var menuStatusDescription: String {
+        guard case .stale = menuStatus else { return menuStatus.description }
+        return records.filter { $0.ready && $0.isStale }.sorted { $0.name < $1.name }.map {
+            "\($0.name): \($0.status.isEmpty ? "Showing previous data" : $0.status)"
+        }.joined(separator: "\n")
+    }
     var cli: URL {
         Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("agentdeck")
     }
@@ -182,13 +189,32 @@ final class DeckModel: ObservableObject {
             catch { }
         }
     }
-    func perform(_ action: () throws -> Void) {
-        do { try action(); reloadRegistries(); refresh() } catch { self.error = error.localizedDescription }
+    /// Applies a state change. Only the providers it affects are re-checked, limits only; a memo, login
+    /// item or shell change must not run all collectors.
+    func perform(refreshing ids: Set<String> = [], _ action: () throws -> Void) {
+        do {
+            try action(); reloadRegistries()
+            if !ids.isEmpty { refresh(limits: true, only: ids) }
+        } catch { self.error = error.localizedDescription }
     }
     func saveSettings() {
         do { try store?.saveSettings(settings); schedule() } catch { self.error = error.localizedDescription }
     }
-    func launch(_ provider: Provider, account: String? = nil, login: Bool = false) {
+    func recoverClaudeUsage(_ provider: Provider, record: UsageRecord, action: ClaudeUsageRecovery) {
+        launch(provider, account: record.activeAccountID ?? registries[provider.id]?.active,
+               login: action == .signIn, onOpen: { [weak self] in self?.recheckClaudeUsage() })
+    }
+    private func recheckClaudeUsage() {
+        claudeRecoveryTask?.cancel()
+        claudeRecoveryTask = Task { [weak self] in
+            for _ in 0..<8 {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard let self, let record = self.record("claude"), record.isStale || record.claudeUsageRecovery != nil else { return }
+                self.refresh(limits: true, only: ["claude"])
+            }
+        }
+    }
+    func launch(_ provider: Provider, account: String? = nil, login: Bool = false, onOpen: (() -> Void)? = nil) {
         guard let store else { return }
         guard !demo else { error = "Demo mode shows synthetic data only; Terminal sessions are disabled."; return }
         var args: [String]
@@ -203,7 +229,10 @@ final class DeckModel: ObservableObject {
             let file = try SessionLauncher.commandFile(cli: cli, arguments: args, directory: store.paths.home, store: store, closeOnSuccess: login)
             let config = NSWorkspace.OpenConfiguration()
             NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), configuration: config) { _, error in
-                if let error { Task { @MainActor in self.error = error.localizedDescription } }
+                Task { @MainActor in
+                    if let error { self.error = error.localizedDescription }
+                    else { onOpen?() }
+                }
             }
         } catch { self.error = error.localizedDescription }
     }

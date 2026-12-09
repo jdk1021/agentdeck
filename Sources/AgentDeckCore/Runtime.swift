@@ -91,30 +91,70 @@ public struct CLIResolver: Sendable {
     public init(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = DeckPaths.userHome) {
         self.environment = environment; self.home = home
     }
+    /// The user's PATH first, then the usual install locations of common version managers and installers,
+    /// so CLIs are found without any particular manager (and from the app, whose PATH is minimal).
+    /// Each manager's own location variable is honoured before its default directory.
     public var searchPaths: [String] {
-        let paths = [home.appendingPathComponent(".local/share/mise/shims").path, "/opt/homebrew/bin", "/usr/local/bin",
-                     home.appendingPathComponent(".local/bin").path, home.appendingPathComponent(".npm-global/bin").path,
-                     home.appendingPathComponent(".bun/bin").path, home.appendingPathComponent(".opencode/bin").path,
-                     "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        func value(_ key: String) -> String? { environment[key].flatMap { $0.isEmpty ? nil : $0 } }
+        func inHome(_ path: String) -> String { home.appendingPathComponent(path).path }
+        let user = value("USER") ?? home.lastPathComponent
+        let paths: [String] = [
+            // Version managers
+            miseShims,
+            (value("ASDF_DATA_DIR") ?? inHome(".asdf")) + "/shims",
+            (value("VOLTA_HOME") ?? inHome(".volta")) + "/bin",
+            value("NVM_BIN"), value("FNM_MULTISHELL_PATH").map { $0 + "/bin" },
+            // Package managers
+            "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin",
+            inHome(".nix-profile/bin"), "/etc/profiles/per-user/\(user)/bin", "/run/current-system/sw/bin", "/nix/var/nix/profiles/default/bin",
+            value("NPM_CONFIG_PREFIX").map { $0 + "/bin" }, inHome(".npm-global/bin"),
+            value("PNPM_HOME") ?? inHome("Library/pnpm"),
+            (value("BUN_INSTALL") ?? inHome(".bun")) + "/bin",
+            (value("DENO_INSTALL") ?? inHome(".deno")) + "/bin",
+            (value("CARGO_HOME") ?? inHome(".cargo")) + "/bin",
+            // Vendor installers
+            inHome(".local/bin"), inHome(".claude/local"), inHome(".opencode/bin"),
+        ].compactMap { $0 } + nvmBinaries + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         return ((environment["PATH"] ?? "").components(separatedBy: ":") + paths).filter { !$0.isEmpty }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
+    /// mise's shims re-enter mise; tools behind them are resolved with `mise which` instead.
+    private var miseShims: String {
+        func value(_ key: String) -> String? { environment[key].flatMap { $0.isEmpty ? nil : $0 } }
+        return (value("MISE_DATA_DIR") ?? ((value("XDG_DATA_HOME") ?? home.appendingPathComponent(".local/share").path) + "/mise")) + "/shims"
+    }
+    /// nvm has no stable bin directory outside an activated shell: its installed Node versions, newest first.
+    private var nvmBinaries: [String] {
+        let root = URL(fileURLWithPath: environment["NVM_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? home.appendingPathComponent(".nvm").path)
+            .appendingPathComponent("versions/node")
+        let versions = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        func parts(_ name: String) -> [Int] { name.drop { $0 == "v" }.split(separator: ".").map { Int($0) ?? 0 } }
+        return versions.filter { $0.hasPrefix("v") }
+            .sorted { parts($1).lexicographicallyPrecedes(parts($0)) }
+            .map { root.appendingPathComponent($0).appendingPathComponent("bin").path }
+    }
+    /// Environment handed to launched agents and their sign-ins. Only PATH is widened; AgentDeck's own
+    /// lookup settings (such as MISE_OFFLINE) must not leak into the user's agent sessions.
     public var childEnvironment: [String: String] {
-        var env = environment; env["PATH"] = searchPaths.joined(separator: ":"); env["MISE_OFFLINE"] = "1"; return env
+        var env = environment; env["PATH"] = searchPaths.joined(separator: ":"); return env
+    }
+    /// For AgentDeck's internal helpers only: mise answers from local state, without network lookups.
+    public var helperEnvironment: [String: String] {
+        var env = childEnvironment; env["MISE_OFFLINE"] = "1"; return env
     }
     public func find(_ name: String, useMise: Bool = true) throws -> URL {
         guard name.range(of: #"^[a-zA-Z0-9._+-]+$"#, options: .regularExpression) != nil else { throw DeckError.message("Invalid executable name") }
         let fm = FileManager.default
         if useMise, name != "mise", let mise = try? find("mise", useMise: false),
-           let result = try? ChildProcess.run(mise, ["which", name], environment: childEnvironment, timeout: 12), result.status == 0,
+           let result = try? ChildProcess.run(mise, ["which", name], environment: helperEnvironment, timeout: 12), result.status == 0,
            let path = String(data: result.stdout, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
            path.hasPrefix("/"), fm.isExecutableFile(atPath: path), !isWrapper(URL(fileURLWithPath: path)) {
             return URL(fileURLWithPath: path)
         }
         for path in searchPaths {
             let url = URL(fileURLWithPath: path).appendingPathComponent(name)
-            if fm.isExecutableFile(atPath: url.path), !isWrapper(url), !path.hasSuffix("/mise/shims") { return url }
+            if fm.isExecutableFile(atPath: url.path), !isWrapper(url), path != miseShims, !path.hasSuffix("/mise/shims") { return url }
         }
-        throw DeckError.message("\(name) is not installed. Install it with your existing mise or provider installer.")
+        throw DeckError.message("\(name) was not found on PATH or in common install locations. Install it with your usual installer, or add its directory to PATH.")
     }
     public func isWrapper(_ url: URL) -> Bool {
         let resolved = url.resolvingSymlinksInPath()
@@ -140,12 +180,15 @@ public struct CollectorRuntime: Sendable {
         }
         self.root = found
         let bundled = found.appendingPathComponent("python/bin/python3")
-        self.python = FileManager.default.isExecutableFile(atPath: bundled.path) ? bundled : try resolver.find("python3")
+        // Every CLI command (each `claude` through the wrapper) builds this; the bundled interpreter is a
+        // known version, so only a system fallback is started to check it.
+        if FileManager.default.isExecutableFile(atPath: bundled.path) { self.python = bundled; return }
+        self.python = try resolver.find("python3")
         let result = try ChildProcess.run(python, ["-B", "-c", "import sys; assert sys.version_info >= (3, 11)"], timeout: 10)
         guard result.status == 0 else { throw DeckError.message("Collectors require Python 3.11 or later") }
     }
     public func environment(store: DiskStore, resolver: CLIResolver) -> [String: String] {
-        var env = ProviderSecrets.environment(resolver.childEnvironment)
+        var env = ProviderSecrets.environment(resolver.helperEnvironment)
         env["AGENTDECK_RUNTIME"] = root.path
         env["AGENTDECK_MACOS"] = "1"
         if ProcessInfo.processInfo.environment["AGENTDECK_FIXTURE_MODE"] == "1" { env["AGENTDECK_MACOS"] = "0" }

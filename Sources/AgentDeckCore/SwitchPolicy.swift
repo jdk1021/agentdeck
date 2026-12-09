@@ -17,9 +17,10 @@ public enum SwitchPolicy {
         guard registry.accounts.count > 1 else { return nil }
         let entries = record.accounts
         let threshold = Double(registry.threshold) / 100
+        let stale = record.isStale(at: now)
         func entry(_ id: String) -> JSONValue? { entries.first { $0["id"].string == id } }
         func validLimits(_ account: Account) -> [UsageLimit]? {
-            guard !account.pendingLogin, !record.isStale,
+            guard !account.pendingLogin, !stale,
                   let e = entry(account.id), !e["stale"].bool,
                   e["usageStatusText"].string.isEmpty,
                   let stamp = e["fetchedAt"].double ?? record.raw["limitsFetchedAt"].double,

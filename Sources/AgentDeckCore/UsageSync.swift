@@ -29,7 +29,7 @@ public struct UsageSync {
         let folder = URL(fileURLWithPath: settings.syncDirectory, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let value: JSONValue = .object(["schemaVersion": .number(1), "deviceID": .string(settings.deviceID),
-                                        "updatedAt": .string(ISO8601DateFormatter().string(from: Date())),
+                                        "updatedAt": .string(DeckDate.string(from: Date())),
                                         "providers": .array(records.map(Self.projection))])
         try store.write(value, to: folder.appendingPathComponent("agentdeck-\(settings.deviceID).json"), backup: false)
     }

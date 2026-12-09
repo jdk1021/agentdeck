@@ -73,12 +73,36 @@ public final class AccountManager: @unchecked Sendable {
         try projectSettings(provider, primary: primary, target: target, refresh: false)
     }
     private func projectSettings(_ provider: Provider, primary: URL, target: URL, refresh: Bool) throws {
-        var env = resolver.childEnvironment
+        // Without --refresh the script only creates missing copies. Every launch of a secondary account
+        // comes through here, so skip the Python start when nothing would be created.
+        if !refresh, !settingsProjectionNeeded(provider, primary: primary, target: target) { return }
+        var env = resolver.helperEnvironment
         env["HOME"] = store.paths.home.path
         env.removeValue(forKey: "PYTHONPATH"); env.removeValue(forKey: "PYTHONHOME"); env["PYTHONDONTWRITEBYTECODE"] = "1"
         let args = ["-B", runtime.root.appendingPathComponent("project-settings.py").path] + (refresh ? ["--refresh"] : []) + [provider.id, primary.path, target.path]
         let result = try ChildProcess.run(runtime.python, args, environment: env, timeout: 15)
         guard result.status == 0 else { throw DeckError.message("Could not project account settings; primary files preserved") }
+    }
+    /// Mirrors project-settings.py: a copy is made only when its source exists and its destination does not.
+    func settingsProjectionNeeded(_ provider: Provider, primary: URL, target: URL) -> Bool {
+        let pairs: [(String, String)]
+        switch provider.id {
+        case "claude":
+            let home = store.paths.home
+            let profile = primary.resolvingSymlinksInPath().path == home.appendingPathComponent(".claude").resolvingSymlinksInPath().path
+                ? home.appendingPathComponent(".claude.json") : primary.appendingPathComponent(".claude.json")
+            pairs = [(profile.path, ".claude.json"), (primary.appendingPathComponent("settings.json").path, "settings.json")]
+        case "codex": pairs = [(primary.appendingPathComponent("config.toml").path, "config.toml")]
+        case "grok": pairs = [(primary.appendingPathComponent("config.toml").path, "config.toml"),
+                              (primary.appendingPathComponent("settings.json").path, "settings.json")]
+        default: return true
+        }
+        let fm = FileManager.default
+        return pairs.contains { source, name in
+            var isDirectory: ObjCBool = false
+            return fm.fileExists(atPath: source, isDirectory: &isDirectory) && !isDirectory.boolValue
+                && !fm.fileExists(atPath: target.appendingPathComponent(name).path)
+        }
     }
     /// Secondary settings are a snapshot taken at creation. This re-applies the primary's general
     /// settings (MCP, hooks, plugins, preferences) to one account, keeping the account's own sign-in
@@ -102,7 +126,7 @@ public final class AccountManager: @unchecked Sendable {
         try update(provider) { registry in
             guard let account = registry.accounts.first(where: { $0.id == id }), !account.primary else { throw DeckError.message("The existing primary account is preserved") }
             registry.accounts.removeAll { $0.id == id }
-            if registry.active == id { registry.active = registry.accounts.first!.id }
+            if registry.active == id { registry.active = registry.accounts.first(where: \.primary)?.id ?? registry.accounts.first?.id ?? "primary" }
             registry.alert = ""
             // Keep the home and Keychain item for sessions already using it. `recover` can reattach it.
             let retired = store.paths.accounts.appendingPathComponent("retired-\(provider.id)-\(id).json")

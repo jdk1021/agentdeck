@@ -27,8 +27,9 @@ struct MenuPanel: View {
 
     var rows: [Provider] {
         model.providers.filter { p in
-            query.isEmpty ? model.record(p.id)?.ready == true
-                : p.name.localizedCaseInsensitiveContains(query) || p.id.contains(query.lowercased())
+            if !query.isEmpty { return p.name.localizedCaseInsensitiveContains(query) || p.id.contains(query.lowercased()) }
+            let record = model.record(p.id)
+            return record?.ready == true || record?.claudeUsageRecovery != nil
         }.sorted { lhs, rhs in
             ProviderDisplayOrder.precedes(lhs.id, rhs.id) {
                 (model.record(lhs.id)?.peak ?? -1) > (model.record(rhs.id)?.peak ?? -1)
@@ -36,6 +37,8 @@ struct MenuPanel: View {
         }
     }
     var body: some View {
+        // Sorting reads every record; evaluate once per render instead of for each use below.
+        let rows = self.rows
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 Image(nsImage: DeckGlyph.image).renderingMode(.template).foregroundStyle(Deck.accent)
@@ -49,7 +52,7 @@ struct MenuPanel: View {
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Deck.tertiary)
-                TextField("Search 23 providers", text: $query).textFieldStyle(.plain).font(.system(size: 13))
+                TextField("Search \(model.providers.count) providers", text: $query).textFieldStyle(.plain).font(.system(size: 13))
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Deck.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -134,13 +137,18 @@ struct PanelRow: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                    if record.isStale { Text("Previous data · refresh pending").font(.system(size: 11, weight: .medium)).foregroundStyle(Deck.warning) }
+                    if let action = record.claudeUsageRecovery {
+                        ClaudeUsageRecoveryRow(provider: provider, record: record, action: action)
+                    } else if record.isStale {
+                        Text(record.status.isEmpty ? "Previous data · refresh pending" : record.status)
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Deck.warning)
+                    }
                 }
                 if let registry, registry.accounts.count > 1 {
                     Menu {
                         ForEach(registry.accounts) { account in
                             Button((account.id == registry.active ? "✓ " : "") + account.menuTitle) {
-                                model.perform { try model.accounts?.use(provider, id: account.id) }
+                                model.perform(refreshing: [provider.id]) { try model.accounts?.use(provider, id: account.id) }
                             }.disabled(account.pendingLogin)
                         }
                     } label: {
@@ -169,6 +177,28 @@ struct PanelRow: View {
             }
         } else {
             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Deck.tertiary)
+        }
+    }
+}
+
+private struct ClaudeUsageRecoveryRow: View {
+    @EnvironmentObject var model: DeckModel
+    let provider: Provider
+    let record: UsageRecord
+    let action: ClaudeUsageRecovery
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let message = action == .openClaude
+                ? "Claude usage is paused. Open Claude Code to renew access."
+                : "Claude sign-in expired. Sign in again to resume usage updates."
+            Label(message, systemImage: "exclamationmark.circle")
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(Deck.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action == .openClaude ? "Open Claude Code" : "Sign in again") {
+                model.recoverClaudeUsage(provider, record: record, action: action)
+            }
+            .buttonStyle(DeckButtonStyle(kind: .secondary, compact: true))
         }
     }
 }
@@ -292,9 +322,13 @@ struct ProviderDetail: View {
                 header
                 if provider.supportsAccounts { accountsCard.id("accounts") }
                 if let record {
-                    if record.isStale { Banner(tone: .warning, symbol: "clock.badge.exclamationmark", text: "Showing previous data. A successful refresh is required before automatic switching.") }
-                    if !record.status.isEmpty { Banner(tone: .info, symbol: "info.circle.fill", text: record.status) }
-                    if !record.authHelp.isEmpty { Banner(tone: .info, symbol: "key.fill", text: record.authHelp) }
+                    if let action = record.claudeUsageRecovery {
+                        DeckCard { ClaudeUsageRecoveryRow(provider: provider, record: record, action: action) }
+                    } else {
+                        if record.isStale { Banner(tone: .warning, symbol: "clock.badge.exclamationmark", text: "Showing previous data. A successful refresh is required before automatic switching.") }
+                        if !record.status.isEmpty { Banner(tone: .info, symbol: "info.circle.fill", text: record.status) }
+                        if !record.authHelp.isEmpty { Banner(tone: .info, symbol: "key.fill", text: record.authHelp) }
+                    }
                     LimitsCard(record: record)
                     if let balance = record.balance { BalanceCard(value: balance) }
                     StatsCard(raw: record.raw, title: "Today")
@@ -392,11 +426,11 @@ struct ProviderDetail: View {
                     HStack(spacing: 12) {
                         Text("Automatic switching").font(.system(size: 13, weight: .medium)).foregroundStyle(Deck.text)
                         Toggle("Automatic switching", isOn: Binding(get: { registry.switch == "auto" }, set: { enabled in
-                            model.perform { try model.accounts?.setMode(provider, auto: enabled, threshold: registry.threshold) }
+                            model.perform(refreshing: [provider.id]) { try model.accounts?.setMode(provider, auto: enabled, threshold: registry.threshold) }
                         })).labelsHidden().toggleStyle(.switch)
                         Spacer()
                         Stepper(value: Binding(get: { registry.threshold }, set: { value in
-                            model.perform { try model.accounts?.setMode(provider, auto: registry.switch == "auto", threshold: value) }
+                            model.perform(refreshing: [provider.id]) { try model.accounts?.setMode(provider, auto: registry.switch == "auto", threshold: value) }
                         }), in: 50...100) {
                             Text("Switch at \(registry.threshold)%").font(.system(size: 13, weight: .medium)).monospacedDigit()
                         }
@@ -417,7 +451,7 @@ struct ProviderDetail: View {
             HStack(spacing: 10) {
                 Image(systemName: active ? "checkmark.circle.fill" : "circle").font(.system(size: 18))
                     .foregroundStyle(active ? Deck.accent : Deck.track)
-                    .onTapGesture { if !active && !account.pendingLogin { model.perform { try model.accounts?.use(provider, id: account.id) } } }
+                    .onTapGesture { if !active && !account.pendingLogin { model.perform(refreshing: [provider.id]) { try model.accounts?.use(provider, id: account.id) } } }
                     .accessibilityLabel(active ? "Selected: \(account.displayName)" : "Use \(account.displayName)")
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -433,14 +467,14 @@ struct ProviderDetail: View {
                 }
                 Spacer()
                 Menu {
-                    Button("Use for new sessions") { model.perform { try model.accounts?.use(provider, id: account.id) } }.disabled(account.pendingLogin)
+                    Button("Use for new sessions") { model.perform(refreshing: [provider.id]) { try model.accounts?.use(provider, id: account.id) } }.disabled(account.pendingLogin)
                     Button("Open in Terminal") { model.launch(provider, account: account.id) }.disabled(account.pendingLogin)
                     Button("Sign in / Reauthenticate") { model.launch(provider, account: account.id, login: true) }
                     Button("Edit memo…") { renameID = account.id; renameText = account.memo }
                     if !account.primary {
                         Button("Copy settings from primary again") { model.perform { try model.accounts?.resyncSettings(provider, id: account.id) } }
                         Divider()
-                        Button("Remove from list", role: .destructive) { model.perform { try model.accounts?.remove(provider, id: account.id) } }
+                        Button("Remove from list", role: .destructive) { model.perform(refreshing: [provider.id]) { try model.accounts?.remove(provider, id: account.id) } }
                     }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(Deck.secondary) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Account actions")
@@ -654,6 +688,9 @@ struct SettingsPanel: View {
     @State private var loginAtLaunch = SMAppService.mainApp.status == .enabled
     @State private var message = ""
     @State private var integrationShell: IntegrationShell = .zsh
+    // Edited locally and applied on Return, Choose… or close: saving each keystroke would let a refresh
+    // export to (and create) a half-typed folder.
+    @State private var syncDraft: String?
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -666,6 +703,8 @@ struct SettingsPanel: View {
                 }
                 section("macOS") {
                     switchRow("Launch at login", $loginAtLaunch).onChange(of: loginAtLaunch) { _, value in
+                        // Resetting the toggle after a failure calls this again; act only on a real change.
+                        guard value != (SMAppService.mainApp.status == .enabled) else { return }
                         model.perform { if value { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
                         loginAtLaunch = SMAppService.mainApp.status == .enabled
                     }
@@ -686,9 +725,9 @@ struct SettingsPanel: View {
                     }
                     SecureField("API key or token", text: $secret).textFieldStyle(.roundedBorder)
                     HStack {
-                        Button("Save key") { model.perform { try ProviderSecrets.set(provider: keyProvider, secret: secret); secret = ""; message = "Saved in the macOS Keychain." } }
+                        Button("Save key") { model.perform(refreshing: [keyProvider]) { try ProviderSecrets.set(provider: keyProvider, secret: secret); secret = ""; message = "Saved in the macOS Keychain." } }
                             .buttonStyle(DeckButtonStyle(kind: .primary)).disabled(secret.isEmpty)
-                        Button("Remove saved key") { model.perform { try ProviderSecrets.set(provider: keyProvider, secret: ""); message = "Removed the key AgentDeck saved." } }
+                        Button("Remove saved key") { model.perform(refreshing: [keyProvider]) { try ProviderSecrets.set(provider: keyProvider, secret: ""); message = "Removed the key AgentDeck saved." } }
                             .buttonStyle(DeckButtonStyle(kind: .secondary))
                     }
                     note("OAuth accounts sign in with their own CLI. Keys saved here add to existing CLI credentials and environment variables.")
@@ -696,10 +735,12 @@ struct SettingsPanel: View {
                 .disabled(model.demo)
                 section("Usage across devices (optional)") {
                     HStack {
-                        TextField("Sync folder — empty keeps everything on this Mac", text: $model.settings.syncDirectory).textFieldStyle(.roundedBorder)
+                        TextField("Sync folder — empty keeps everything on this Mac", text: Binding(
+                            get: { syncDraft ?? model.settings.syncDirectory }, set: { syncDraft = $0 }))
+                            .textFieldStyle(.roundedBorder).onSubmit(applySyncFolder)
                         Button("Choose…") {
                             let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
-                            if panel.runModal() == .OK, let path = panel.url?.path { model.settings.syncDirectory = path }
+                            if panel.runModal() == .OK, let path = panel.url?.path { syncDraft = path; applySyncFolder() }
                         }.buttonStyle(DeckButtonStyle(kind: .secondary))
                     }
                     note("Only usage statistics are exported. Sign-ins, account details and conversations never leave this Mac.")
@@ -737,6 +778,14 @@ struct SettingsPanel: View {
         .onChange(of: model.settings.notifications) { _, _ in model.saveSettings() }
         .onChange(of: model.settings.syncDirectory) { _, _ in model.saveSettings() }
         .onChange(of: model.settings.disabledProviders) { _, _ in model.saveSettings() }
+        .onDisappear(perform: applySyncFolder)
+    }
+    func applySyncFolder() {
+        guard let draft = syncDraft else { return }
+        syncDraft = nil
+        let path = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = path.isEmpty ? "" : URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+        if value != model.settings.syncDirectory { model.settings.syncDirectory = value }
     }
     func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         DeckCard {

@@ -137,6 +137,65 @@ print(json.dumps({{'home':os.environ.get('CLAUDE_CONFIG_DIR'), 'secure':os.envir
         self.assertTrue((target / 'sessions').is_symlink()); self.assertTrue((target / 'hooks.json').is_symlink())
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
+    def test_codex_account_launch_deduplicates_shared_hooks_and_routes_mcp(self):
+        primary = self.home / '.codex'; primary.mkdir()
+        hooks = primary / 'hooks.json'
+        hooks.write_text(json.dumps({'hooks': {
+            'SessionStart': [{'hooks': [{'type': 'command', 'command': 'true'}]}],
+            'PreToolUse': [{'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'true'}]}],
+        }}))
+        primary_key = f'{hooks}:session_start:0:0'
+        original = (
+            f'[hooks.state.{json.dumps(primary_key)}]\ntrusted_hash = "primary-trust"\n'
+            '[mcp_servers.context-mode]\ncommand = "node"\n'
+            f'[mcp_servers.context-mode.env]\nCODEX_HOME = {json.dumps(str(primary))}\n'
+            'KEEP = "setting"\n'
+            '[mcp_servers.custom]\ncommand = "node"\n'
+            '[mcp_servers.custom.env]\nCODEX_HOME = "/explicit/other/home"\n'
+        )
+        (primary / 'config.toml').write_text(original)
+        self.fake('codex', f'''#!{PYTHON}
+import json, os, sys
+print(json.dumps([os.environ.get('CODEX_HOME'), sys.argv[1:]]))
+''')
+        account = self.add('codex')
+        target = Path(account['home'])
+        config_path = target / 'config.toml'
+        config = tomllib.loads(config_path.read_text())
+        self.assertNotIn('state', config['hooks'])
+        self.assertEqual(config['mcp_servers']['context-mode']['env_vars'], ['CODEX_HOME'])
+        self.assertEqual(config['mcp_servers']['context-mode']['env'], {'KEEP': 'setting'})
+        self.assertEqual(config['mcp_servers']['custom']['env'], {'CODEX_HOME': '/explicit/other/home'})
+        self.cli('account', 'login', 'codex', account['id'])
+
+        # A profile created by an older release may still pin the primary home in its config.
+        own_key = f'{target / "hooks.json"}:session_start:0:0'
+        config_path.write_text(original.replace(primary_key, own_key).replace('primary-trust', 'account-trust'))
+        before = config_path.read_bytes()
+        profile, argv = json.loads(self.cli('run', 'codex', '--account', account['id'], '--', 'exec', 'fixture').stdout)
+        self.assertEqual(profile, str(target))
+        self.assertEqual(argv[-2:], ['exec', 'fixture'])
+        self.assertEqual(argv[:-2:2], ['-c', '-c'])
+        overrides = tomllib.loads('\n'.join(argv[1:-2:2]))
+        self.assertEqual(overrides['hooks']['state'], {
+            primary_key: {'enabled': False},
+            f'{hooks}:pre_tool_use:0:0': {'enabled': False},
+        })
+        self.assertEqual(overrides['mcp_servers'], {'context-mode': {'env': {'CODEX_HOME': str(target)}}})
+        self.assertEqual(config_path.read_bytes(), before)
+
+        self.cli('account', 'sync-settings', 'codex', account['id'])
+        updated = tomllib.loads(config_path.read_text())
+        self.assertEqual(updated['hooks']['state'], {own_key: {'trusted_hash': 'account-trust'}})
+        self.assertEqual(updated['mcp_servers']['context-mode']['env_vars'], ['CODEX_HOME'])
+        self.assertEqual((primary / 'config.toml').read_text(), original)
+
+        # An independently maintained secondary hook file never suppresses primary project hooks.
+        (target / 'hooks.json').unlink()
+        (target / 'hooks.json').write_text(hooks.read_text())
+        _, argv = json.loads(self.cli('run', 'codex', '--account', account['id'], '--', 'fixture').stdout)
+        self.assertNotIn('hooks', tomllib.loads(argv[1]))
+
     def test_mise_resolution_account_isolation_explicit_environment_and_arguments(self):
         self.fake_claude(); account = self.add()
         self.cli('account', 'login', 'claude', account['id'])

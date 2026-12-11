@@ -76,12 +76,27 @@ public final class AccountManager: @unchecked Sendable {
         // Without --refresh the script only creates missing copies. Every launch of a secondary account
         // comes through here, so skip the Python start when nothing would be created.
         if !refresh, !settingsProjectionNeeded(provider, primary: primary, target: target) { return }
+        let args = (refresh ? ["--refresh"] : []) + [provider.id, primary.path, target.path]
+        _ = try runSettingsHelper(args)
+    }
+    private func runSettingsHelper(_ arguments: [String]) throws -> Data {
         var env = resolver.helperEnvironment
         env["HOME"] = store.paths.home.path
         env.removeValue(forKey: "PYTHONPATH"); env.removeValue(forKey: "PYTHONHOME"); env["PYTHONDONTWRITEBYTECODE"] = "1"
-        let args = ["-B", runtime.root.appendingPathComponent("project-settings.py").path] + (refresh ? ["--refresh"] : []) + [provider.id, primary.path, target.path]
+        let args = ["-B", runtime.root.appendingPathComponent("project-settings.py").path] + arguments
         let result = try ChildProcess.run(runtime.python, args, environment: env, timeout: 15)
         guard result.status == 0 else { throw DeckError.message("Could not project account settings; primary files preserved") }
+        return result.stdout
+    }
+    public func codexLaunchArguments(environment: [String: String]) throws -> [String] {
+        guard let path = environment["CODEX_HOME"], !path.isEmpty else { return [] }
+        let target = URL(fileURLWithPath: path).standardizedFileURL
+        let accounts = store.paths.accounts.appendingPathComponent("codex").standardizedFileURL
+        guard target.deletingLastPathComponent().path == accounts.path else { return [] }
+        let primary = store.paths.home.appendingPathComponent(".codex")
+        let output = try runSettingsHelper(["--codex-launch-overrides", primary.path, target.path])
+        let overrides = try JSONDecoder().decode([String].self, from: output)
+        return overrides.flatMap { ["-c", $0] }
     }
     /// Mirrors project-settings.py: a copy is made only when its source exists and its destination does not.
     func settingsProjectionNeeded(_ provider: Provider, primary: URL, target: URL) -> Bool {

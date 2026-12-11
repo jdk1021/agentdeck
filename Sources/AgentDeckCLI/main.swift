@@ -112,7 +112,8 @@ struct AgentDeckCLI {
                 else { throw DeckError.message("Place agent arguments after --") }
             }
             let env = p.supportsAccounts ? try manager.launchEnvironment(p, accountID: id) : ProviderSecrets.environment(resolver.childEnvironment)
-            try SessionLauncher.execute(binary: resolver.find(executable), arguments: passed, environment: env)
+            let defaults = p.id == "codex" ? try manager.codexLaunchArguments(environment: env) : []
+            try SessionLauncher.execute(binary: resolver.find(executable), arguments: defaults + passed, environment: env)
         case "login":
             let p = try provider(item(1))
             try login(provider: p, env: resolver.childEnvironment, resolver: resolver)

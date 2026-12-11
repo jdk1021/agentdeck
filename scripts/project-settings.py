@@ -10,6 +10,7 @@ Grok (whose upstream policy shares its whole config files) uses a recursive cred
 """
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 import re
 import shutil
@@ -63,7 +64,7 @@ def atomic_write(path, text, refresh):
     os.replace(temp, path)
 
 
-def project(source, dest, load, dump, select, refresh):
+def project(source, dest, load, dump, select, refresh, preserve=None):
     """select(primary_obj) -> projected keys. With refresh, those keys replace the account's copies."""
     if not source.is_file() or (dest.exists() and not refresh):
         return
@@ -72,15 +73,96 @@ def project(source, dest, load, dump, select, refresh):
     projected = select(load(source.read_text()))
     if refresh and dest.exists():
         current = load(dest.read_text())
-        keys = projected.keys() | {k for k in current if k in select(current)}
+        keys = projected.keys() | select(current).keys()
         merged = {k: v for k, v in current.items() if k not in keys}
         merged.update(projected)
+        if preserve is not None:
+            preserve(current, merged)
         projected = merged
     atomic_write(dest, dump(projected), refresh)
 
 
+def codex_settings(config, primary):
+    projected = {key: value for key, value in config.items() if key in CODEX_KEYS}
+    if 'hooks' in projected:
+        projected['hooks'] = {key: value for key, value in projected['hooks'].items() if key != 'state'}
+    if 'mcp_servers' in projected:
+        projected['mcp_servers'] = deepcopy(projected['mcp_servers'])
+    for server in projected.get('mcp_servers', {}).values():
+        env = server.get('env', {})
+        if env.get('CODEX_HOME') == str(primary):
+            del env['CODEX_HOME']
+            if not env:
+                del server['env']
+            env_vars = server.setdefault('env_vars', [])
+            if 'CODEX_HOME' not in env_vars:
+                env_vars.append('CODEX_HOME')
+    return projected
+
+
+def preserve_codex_hook_state(current, projected):
+    hooks = current.get('hooks', {})
+    if 'state' in hooks:
+        projected.setdefault('hooks', {})['state'] = hooks['state']
+
+
+def shared_codex_hook_keys(primary, target):
+    source = primary / 'hooks.json'
+    link = target / 'hooks.json'
+    if not link.is_symlink() or not source.is_file():
+        return []
+    try:
+        if not link.samefile(source):
+            return []
+        hooks = json.loads(source.read_text()).get('hooks', {})
+    except (OSError, ValueError, AttributeError):
+        return []  # Codex reports errors in user-authored hook files.
+    keys = []
+    for event, groups in hooks.items() if isinstance(hooks, dict) else ():
+        if not isinstance(groups, list):
+            continue
+        event_key = re.sub(r'(?<!^)(?=[A-Z])', '_', event).lower()
+        for group_index, group in enumerate(groups):
+            handlers = group.get('hooks') if isinstance(group, dict) else None
+            if isinstance(handlers, list):
+                keys.extend(f'{source}:{event_key}:{group_index}:{index}' for index in range(len(handlers)))
+    return keys
+
+
+def codex_servers(directory):
+    try:
+        return tomllib.loads((directory / 'config.toml').read_text()).get('mcp_servers', {})
+    except (OSError, ValueError):
+        return {}  # Leave configuration diagnostics to Codex.
+
+
+def codex_launch_overrides(primary, target):
+    settings = {}
+    duplicate = shared_codex_hook_keys(primary, target)
+    if duplicate:
+        # Codex can load ~/.codex/hooks.json as project hooks under the home directory.
+        # Suppress those keys only; the secondary account's user hooks have separate keys.
+        settings['hooks.state'] = dict.fromkeys(duplicate, {'enabled': False})
+    primary_servers = codex_servers(primary)
+    home_overrides = {}
+    for name, server in codex_servers(target).items():
+        if not isinstance(server, dict) or 'command' not in server:
+            continue
+        selected_home = server.get('env', {}).get('CODEX_HOME')
+        primary_home = primary_servers.get(name, {}).get('env', {}).get('CODEX_HOME')
+        if selected_home == str(primary) or (selected_home is None and primary_home == str(primary)):
+            home_overrides[name] = {'env': {'CODEX_HOME': str(target)}}
+    if home_overrides:
+        settings['mcp_servers'] = home_overrides
+    return [f'{key} = {toml_value(value)}' for key, value in settings.items()]
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ['--codex-launch-overrides']:
+        primary, target = map(Path, args[1:])
+        print(json.dumps(codex_launch_overrides(primary, target)))
+        return
     refresh = bool(args) and args[0] == '--refresh'
     if refresh: args = args[1:]
     provider, primary_arg, target_arg = args
@@ -95,7 +177,8 @@ def main():
         project(source, target / '.claude.json', load_json, dump_json, lambda o: {k: v for k, v in o.items() if k in CLAUDE_KEYS}, refresh)
         project(primary / 'settings.json', target / 'settings.json', load_json, dump_json, lambda o: {k: v for k, v in o.items() if k in SETTINGS_KEYS}, refresh)
     elif provider == 'codex':
-        project(primary / 'config.toml', target / 'config.toml', tomllib.loads, dump_toml, lambda o: {k: v for k, v in o.items() if k in CODEX_KEYS}, refresh)
+        project(primary / 'config.toml', target / 'config.toml', tomllib.loads, dump_toml,
+                lambda config: codex_settings(config, primary), refresh, preserve_codex_hook_state)
     elif provider == 'grok':
         project(primary / 'config.toml', target / 'config.toml', tomllib.loads, dump_toml, without_secrets, refresh)
         project(primary / 'settings.json', target / 'settings.json', load_json, dump_json, without_secrets, refresh)

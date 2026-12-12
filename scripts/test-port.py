@@ -449,6 +449,37 @@ profile.write_text(json.dumps({{'oauthAccount':{{'emailAddress':'signed-in@examp
         self.assertTrue((target / '.claude.json.previous').exists())
         self.cli('account', 'sync-settings', 'claude', 'primary', ok=False)
 
+    def test_shared_instructions_link_primary_and_additional_accounts(self):
+        shared = self.home / '.agents/AGENTS.md'
+        self.assertEqual(self.cli('instructions').stdout.splitlines(), [str(shared)])
+        self.assertEqual(shared.read_text(), '')
+
+        codex = self.home / '.codex/AGENTS.md'
+        claude = self.home / '.claude/CLAUDE.md'
+        for path, content in [(codex, 'shared rules'), (claude, 'Claude rules')]:
+            path.parent.mkdir()
+            path.write_text(content)
+        old_backup = claude.with_suffix('.md.bak')
+        old_backup.write_text('older backup')
+        existing = Path(self.add('codex')['home']) / 'AGENTS.md'
+
+        result = self.cli('instructions').stdout.splitlines()
+        self.assertEqual(Path(result[0]), shared)
+        self.assertEqual(shared.read_text(), 'shared rules')
+        self.assertEqual(codex.readlink(), shared)
+        self.assertEqual(claude.readlink(), shared)
+        self.assertEqual(existing.readlink(), codex)
+        self.assertEqual(old_backup.read_text(), 'older backup')
+        self.assertEqual(claude.with_suffix('.md.1.bak').read_text(), 'Claude rules')
+        self.assertFalse((self.home / '.grok').exists())
+        new_account = Path(self.add()['home']) / 'CLAUDE.md'
+        self.assertEqual(new_account.readlink(), claude)
+
+        shared.write_text('updated rules')
+        for link in (codex, claude, existing, new_account):
+            self.assertEqual(link.read_text(), 'updated rules')
+        self.assertEqual(self.cli('instructions').stdout.splitlines(), [str(shared)])
+
     def test_plain_collector_failure_retains_last_measurements(self):
         payload = self.root / 'runtime'; (payload / 'bin').mkdir(parents=True); (payload / 'python/bin').mkdir(parents=True)
         (payload / 'inventory.json').write_text(json.dumps({'collectors':[{'id':'fixture', 'name':'Fixture'}]}))

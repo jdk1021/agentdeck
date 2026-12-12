@@ -16,7 +16,7 @@ struct AgentDeckApp: App {
         }.menuBarExtraStyle(.window)
         Window("AgentDeck", id: "dashboard") {
             Dashboard().environmentObject(model)
-        }.defaultSize(width: 1080, height: 760)
+        }.defaultSize(width: 840, height: 540)
         // Demo/screenshot aid: the menu bar panel's content in an ordinary window.
         Window("AgentDeck Panel", id: "panel-preview") {
             MenuPanel().environmentObject(model).background(Deck.background)
@@ -46,9 +46,11 @@ struct MenuBarLabel: View {
     @EnvironmentObject var model: DeckModel
     @Environment(\.openWindow) var openWindow
     @Environment(\.openSettings) var openSettings
+    @Environment(\.colorScheme) private var colorScheme
     @State private var handledLaunch = false
     var body: some View {
-        Image(nsImage: model.menuStatus.image)
+        Image(nsImage: AgentDeckMark.menuImage(usage: model.menuUsageLevel, dark: colorScheme == .dark,
+                                              stale: model.menuStatus == .stale))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("AgentDeck, \(model.menuStatusDescription)")
         .help(model.menuStatusDescription)
@@ -80,7 +82,7 @@ final class DeckModel: ObservableObject {
     @Published var lastRefresh: Date?
     @Published var eventText = ""
     @Published var aggregated: [JSONValue] = []
-    @Published var selection: String? = DemoData.option("--demo-select") ?? "claude"
+    @Published var selection: String?
     private(set) var store: DiskStore?
     private(set) var runtime: CollectorRuntime?
     private(set) var service: CollectorService?
@@ -100,7 +102,10 @@ final class DeckModel: ObservableObject {
             service = demo ? nil : try CollectorService(store: store, runtime: runtime)
             accounts = AccountManager(store: store, runtime: runtime)
             providers = try Provider.load(from: runtime.root)
-            settings = try store.settings(); records = try store.records()
+            records = try store.records()
+            settings = try store.initializeTrackedProviders(providers, records: records)
+            let preview = DemoData.option("--demo-select")
+            selection = trackedProviders.first { $0.id == preview }?.id ?? trackedProviders.first?.id
             if demo { refreshing = CommandLine.arguments.contains("--demo-refreshing") }
             // Opening the menu bar panel or the dashboard checks right away (see refreshOnOpen).
             keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
@@ -143,19 +148,47 @@ final class DeckModel: ObservableObject {
         guard !refreshing, let store, let fresh = try? store.records() else { return }
         records = fresh
     }
+    var trackedProviders: [Provider] {
+        (settings.trackedProviders ?? []).compactMap { id in providers.first { $0.id == id } }
+    }
+    func addProvider(_ provider: Provider) {
+        var ids = settings.trackedProviders ?? []
+        guard !ids.contains(provider.id) else { return }
+        ids.append(provider.id)
+        settings.trackedProviders = ids
+        selection = provider.id
+        saveSettings()
+        refresh(only: [provider.id])
+    }
+    func removeProvider(_ provider: Provider) {
+        settings.trackedProviders?.removeAll { $0 == provider.id }
+        if selection == provider.id { selection = trackedProviders.first?.id }
+        saveSettings()
+    }
+    private var readyTrackedRecords: [UsageRecord] {
+        let ids = Set(settings.trackedProviders ?? [])
+        return records.filter { $0.ready && ids.contains($0.id) }
+    }
+    var menuUsageLevel: Double? {
+        readyTrackedRecords.filter { !$0.isStale }.compactMap(\.peak).max()
+    }
     var menuStatus: DeckMenuStatus {
-        let ready = records.filter(\.ready)
-        let peak = ready.filter { !$0.isStale }.compactMap(\.peak).max() ?? 0
+        let peak = menuUsageLevel ?? 0
         if peak >= 0.95 { return .critical }
         if peak >= 0.8 { return .warning }
-        if ready.contains(where: \.isStale) { return .stale }
+        if readyTrackedRecords.contains(where: \.isStale) { return .stale }
         return .normal
     }
     var menuStatusDescription: String {
-        guard case .stale = menuStatus else { return menuStatus.description }
-        return records.filter { $0.ready && $0.isStale }.sorted { $0.name < $1.name }.map {
+        let status = menuStatus
+        let usage = menuUsageLevel.map { "Highest usage: \(Deck.percent($0))" }
+        guard status == .stale else {
+            return [status.description, usage].compactMap { $0 }.joined(separator: ". ")
+        }
+        let previous = readyTrackedRecords.filter(\.isStale).sorted { $0.name < $1.name }.map {
             "\($0.name): \($0.status.isEmpty ? "Showing previous data" : $0.status)"
-        }.joined(separator: "\n")
+        }
+        return (previous + (usage.map { [$0] } ?? [])).joined(separator: "\n")
     }
     var cli: URL {
         Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("agentdeck")

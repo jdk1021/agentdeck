@@ -5,6 +5,7 @@ public struct DeckPaths: Sendable {
     public let root: URL
     public let home: URL
     public var accounts: URL { root.appendingPathComponent("accounts", isDirectory: true) }
+    func accountRegistry(for providerID: String) -> URL { accounts.appendingPathComponent(providerID + ".json") }
     public var usage: URL { root.appendingPathComponent("usage", isDirectory: true) }
     public var cache: URL { root.appendingPathComponent("cache", isDirectory: true) }
     public static var userHome: URL {
@@ -52,6 +53,28 @@ public final class DiskStore: @unchecked Sendable {
     }
     public var settingsURL: URL { paths.root.appendingPathComponent("settings.json") }
     public func settings() throws -> DeckSettings { try read(DeckSettings.self, at: settingsURL, fallback: DeckSettings()) }
+    public func initializeTrackedProviders(_ providers: [Provider], records: [UsageRecord]) throws -> DeckSettings {
+        try locked(settingsURL) {
+            var settings = try settings()
+            guard settings.trackedProviders == nil else { return settings }
+
+            let used = Set(records.filter { record in
+                record.ready || record.claudeUsageRecovery != nil || !record.limits.isEmpty
+                    || !record.raw["balance"].object.isEmpty
+                    || (record.raw["totalPrompts"].double ?? 0) > 0
+                    || (record.raw["todayTotalTokens"].double ?? 0) > 0
+            }.map(\.id))
+            settings.trackedProviders = providers.filter { provider in
+                if used.contains(provider.id) { return true }
+                guard provider.supportsAccounts,
+                      let registry = try? read(AccountRegistry.self, at: paths.accountRegistry(for: provider.id),
+                                               fallback: AccountRegistry()) else { return false }
+                return registry.accounts.contains { !$0.primary }
+            }.map(\.id)
+            try write(settings, to: settingsURL)
+            return settings
+        }
+    }
     public func saveSettings(_ settings: DeckSettings) throws {
         var s = settings; s.refreshInterval = min(3600, max(30, s.refreshInterval))
         try locked(settingsURL) { try write(s, to: settingsURL) }

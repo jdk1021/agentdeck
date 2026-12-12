@@ -10,16 +10,19 @@ public final class AccountManager: @unchecked Sendable {
     private func check(_ provider: Provider) throws {
         guard provider.supportsAccounts else { throw DeckError.message("\(provider.name) has usage support; upstream does not provide multi-account switching.") }
     }
-    public func registryURL(_ provider: Provider) -> URL { store.paths.accounts.appendingPathComponent(provider.id + ".json") }
+    public func registryURL(_ provider: Provider) -> URL { store.paths.accountRegistry(for: provider.id) }
     public func registry(_ provider: Provider) throws -> AccountRegistry {
-        try check(provider)
-        var initial = AccountRegistry()
-        initial.accounts = [Account(id: "primary", label: "Primary", home: store.paths.home.appendingPathComponent("." + provider.id).path, primary: true, pendingLogin: false)]
-        var registry = try store.read(AccountRegistry.self, at: registryURL(provider), fallback: initial)
+        var registry = try storedRegistry(provider)
         for i in registry.accounts.indices {
             registry.accounts[i].email = AccountIdentity.email(provider: provider.id, account: registry.accounts[i], userHome: store.paths.home)
         }
         return registry
+    }
+    private func storedRegistry(_ provider: Provider) throws -> AccountRegistry {
+        try check(provider)
+        var initial = AccountRegistry()
+        initial.accounts = [Account(id: "primary", label: "Primary", home: store.paths.home.appendingPathComponent("." + provider.id).path, primary: true, pendingLogin: false)]
+        return try store.read(AccountRegistry.self, at: registryURL(provider), fallback: initial)
     }
     @discardableResult public func update<T>(_ provider: Provider, _ body: (inout AccountRegistry) throws -> T) throws -> T {
         try check(provider)
@@ -53,10 +56,10 @@ public final class AccountManager: @unchecked Sendable {
         switch provider.id {
         case "claude":
             directories = ["projects", "skills", "agents", "commands", "plugins", "hooks", "themes", "output-styles", "file-history", "todos", "plans"]
-            files = ["CLAUDE.md", "history.jsonl", "keybindings.json"]
+            files = ["history.jsonl", "keybindings.json"]
         case "codex":
             directories = ["sessions", "archived_sessions", "prompts", "skills", "rules", "plugins"]
-            files = ["AGENTS.md", "history.jsonl", "hooks.json"]
+            files = ["history.jsonl", "hooks.json"]
         default:
             directories = ["sessions", "skills", "agents", "plugins", "installed-plugins", "marketplace-cache", "hooks", "memory", "memory-v2", "rules", "commands", "workflows", "personas", "worktrees"]
             // Upstream shares these whole. config.toml/settings.json are projected without credential keys
@@ -64,13 +67,23 @@ public final class AccountManager: @unchecked Sendable {
             files = ["lsp.json", "pager.toml", "sandbox.toml", "trusted_folders.toml", "statusline.sh"]
         }
         // Existing files and dangling links are never replaced; absent primary directories stay absent.
-        for name in directories + files {
+        let instructions = SharedInstructions.filename(for: provider.id).map { [$0] } ?? []
+        for name in directories + files + instructions {
             let source = primary.appendingPathComponent(name), link = target.appendingPathComponent(name)
             guard FileManager.default.fileExists(atPath: source.path),
                   (try? FileManager.default.attributesOfItem(atPath: link.path)) == nil else { continue }
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
         }
         try projectSettings(provider, primary: primary, target: target, refresh: false)
+    }
+    public func shareInstructions(providers: [Provider]) throws -> SharedInstructions.Result {
+        var homes: [String: [URL]] = [:]
+        for provider in providers where SharedInstructions.filename(for: provider.id) != nil {
+            homes[provider.id] = try storedRegistry(provider).accounts.filter { !$0.primary }.map {
+                URL(fileURLWithPath: $0.home, isDirectory: true)
+            }
+        }
+        return try SharedInstructions(store: store).link(accountHomes: homes)
     }
     private func projectSettings(_ provider: Provider, primary: URL, target: URL, refresh: Bool) throws {
         // Without --refresh the script only creates missing copies. Every launch of a secondary account

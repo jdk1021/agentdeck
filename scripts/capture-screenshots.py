@@ -61,7 +61,7 @@ def main():
                 if not any(w['name'] for w in windows):
                     # Without Screen Recording permission (CI runners) window titles are hidden:
                     # match on the windows' fixed widths instead.
-                    width = {'AgentDeck': lambda v: v >= 800, 'AgentDeck Panel': lambda v: v == 380, 'settings': lambda v: v == 620}[title]
+                    width = {'AgentDeck': lambda v: v >= 740, 'AgentDeck Panel': lambda v: v == 378, 'settings': lambda v: v == 620}[title]
                     match = [w for w in windows if width(w['width'])]
                 if not match:
                     sys.exit(f'{name}: window not found among {windows}')

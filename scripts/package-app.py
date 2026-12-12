@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / 'dist'
@@ -70,10 +71,13 @@ def main():
     for file in (ROOT / 'Runtime/licenses/ripgrep').iterdir():
         shutil.copy2(file, licenses / f'RIPGREP-{file.name}')
 
-    iconset = DIST / 'AppIcon.iconset'
-    run('swift', ROOT / 'scripts/make-icon.swift', iconset)
-    run('iconutil', '-c', 'icns', iconset, '-o', resources / 'AppIcon.icns')
-    shutil.rmtree(iconset)
+    with tempfile.TemporaryDirectory(prefix='agentdeck-icon-') as temporary:
+        folder = Path(temporary)
+        renderer = folder / 'make-icon'
+        iconset = folder / 'AppIcon.iconset'
+        run('swiftc', ROOT / 'Sources/AgentDeckApp/AgentDeckMark.swift', ROOT / 'scripts/make-icon.swift', '-o', renderer)
+        run(renderer, iconset)
+        run('iconutil', '-c', 'icns', iconset, '-o', resources / 'AppIcon.icns')
 
     with open(contents / 'Info.plist', 'wb') as f:
         plistlib.dump({

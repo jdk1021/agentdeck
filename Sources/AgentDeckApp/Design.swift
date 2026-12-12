@@ -35,6 +35,10 @@ enum Deck {
     static let dangerSoft = raised
     static let success = secondary
 
+    static func usageGradient(dark: Bool) -> LinearGradient {
+        LinearGradient(colors: AgentDeckMark.usageColors(dark: dark).map { Color(nsColor: $0) },
+                       startPoint: .leading, endPoint: .trailing)
+    }
     static func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
     static func money(_ value: Double, _ currency: String) -> String {
         value.formatted(.currency(code: currency.isEmpty ? "USD" : currency).precision(.fractionLength(2)))
@@ -76,14 +80,18 @@ struct CardTitle: View {
 
 struct UsageBar: View {
     let value: Double
-    var tint: Color = Deck.accent
+    var tint: Color?
     var height: CGFloat = 8
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1).fill(Deck.track)
-                RoundedRectangle(cornerRadius: 1).fill(tint)
-                    .frame(width: max(value > 0 ? height : 0, geo.size.width * min(1, max(0, value))))
+                Rectangle().fill(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(Deck.usageGradient(dark: colorScheme == .dark)))
+                    .mask(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1)
+                            .frame(width: max(value > 0 ? height : 0, geo.size.width * min(1, max(0, value))))
+                    }
             }
         }
         .frame(height: height)
@@ -233,40 +241,4 @@ enum DeckMenuStatus {
         }
     }
 
-    var image: NSImage {
-        switch self {
-        case .normal: return DeckGlyph.image
-        case .warning: return DeckGlyph.warning
-        case .critical: return DeckGlyph.critical
-        case .stale: return NSImage(systemSymbolName: "exclamationmark.circle", accessibilityDescription: description)!
-        }
-    }
-}
-
-// Normal status follows the menu bar appearance; alerts carry their own color.
-
-enum DeckGlyph {
-    static let image = makeImage()
-    static let warning = makeImage(color: .systemOrange)
-    static let critical = makeImage(color: .systemRed)
-
-    private static func makeImage(color: NSColor? = nil) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 16), flipped: false) { _ in
-            let ink = color ?? .black
-            ink.setStroke(); ink.setFill()
-            let back = NSBezierPath(roundedRect: NSRect(x: 5.5, y: 6.5, width: 11, height: 8), xRadius: 2, yRadius: 2)
-            back.lineWidth = 1.4; back.stroke()
-            let front = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 1.5, width: 11, height: 9), xRadius: 2.2, yRadius: 2.2)
-            front.fill()
-            NSGraphicsContext.current?.compositingOperation = .destinationOut
-            let bar = NSBezierPath(roundedRect: NSRect(x: 3.5, y: 4, width: 6, height: 1.8), xRadius: 0.9, yRadius: 0.9)
-            bar.fill()
-            let bar2 = NSBezierPath(roundedRect: NSRect(x: 3.5, y: 6.8, width: 4, height: 1.8), xRadius: 0.9, yRadius: 0.9)
-            bar2.fill()
-            return true
-        }
-        image.isTemplate = color == nil
-        image.accessibilityDescription = "AgentDeck"
-        return image
-    }
 }

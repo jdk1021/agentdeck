@@ -46,9 +46,11 @@ struct MenuBarLabel: View {
     @EnvironmentObject var model: DeckModel
     @Environment(\.openWindow) var openWindow
     @Environment(\.openSettings) var openSettings
+    @Environment(\.colorScheme) private var colorScheme
     @State private var handledLaunch = false
     var body: some View {
-        Image(nsImage: model.menuStatus.image)
+        Image(nsImage: AgentDeckMark.menuImage(usage: model.menuUsageLevel, dark: colorScheme == .dark,
+                                              stale: model.menuStatus == .stale))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("AgentDeck, \(model.menuStatusDescription)")
         .help(model.menuStatusDescription)

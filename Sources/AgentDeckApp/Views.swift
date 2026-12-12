@@ -206,7 +206,7 @@ private struct CompactLimitGrid: View {
                             Text(Deck.percent(level))
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         }
-                        UsageBar(value: level, tint: usage.stale ? Deck.tertiary : Deck.accent, height: 3)
+                        UsageBar(value: level, tint: usage.stale ? Deck.tertiary : nil, height: 3)
                         if showsReset, let reset = limit.resetsAt {
                             Text(Deck.resetText(reset))
                                 .font(.system(size: 10)).foregroundStyle(Deck.tertiary).lineLimit(1)
@@ -819,7 +819,7 @@ struct ProviderDetail: View {
                                 Spacer()
                                 Text(Deck.percent(level)).font(.system(size: 11, weight: .semibold)).monospacedDigit()
                             }
-                            UsageBar(value: level, tint: data["stale"].bool ? Deck.tertiary : Deck.accent, height: 6)
+                            UsageBar(value: level, tint: data["stale"].bool ? Deck.tertiary : nil, height: 6)
                             if let reset = limit.resetsAt {
                                 Text(Deck.resetText(reset)).font(.system(size: 11)).foregroundStyle(Deck.tertiary)
                                     .help(reset.formatted(date: .abbreviated, time: .shortened))

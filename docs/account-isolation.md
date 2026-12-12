@@ -43,7 +43,21 @@ Shared by **symlink** to the primary (only if it exists there; existing files an
 |---|---|---|
 | Claude Code | projects, skills, agents, commands, plugins, hooks, themes, output-styles, file-history, todos, plans | CLAUDE.md, history.jsonl, keybindings.json |
 | Codex | sessions, archived_sessions, prompts, skills, rules, plugins | AGENTS.md, history.jsonl, hooks.json |
-| Grok | sessions, skills, agents, plugins, installed-plugins, marketplace-cache, hooks, memory, memory-v2, rules, commands, workflows, personas, worktrees | lsp.json, pager.toml, sandbox.toml, trusted_folders.toml, statusline.sh |
+| Grok | sessions, skills, agents, plugins, installed-plugins, marketplace-cache, hooks, memory, memory-v2, rules, commands, workflows, personas, worktrees | AGENTS.md, lsp.json, pager.toml, sandbox.toml, trusted_folders.toml, statusline.sh |
+
+## Shared agent instructions
+
+Use **Settings → Agent instructions → Link and open AGENTS.md** or run `agentdeck instructions`.
+AgentDeck links the global instructions for Claude Code, Codex and Grok to `~/.agents/AGENTS.md`
+and links registered account homes through their provider's primary home. An empty shared document
+is seeded from the first existing instructions file with content, checking Codex, Claude Code and
+Grok in that order. Any file or link replaced during setup is
+saved beside its original location with a `.bak` extension.
+
+Edit `~/.agents/AGENTS.md` to update the shared instructions. Run the command again after setting
+up another provider home.
+
+## Projected settings
 
 **Projected** (copied, filtered) — mixed files are never linked whole:
 

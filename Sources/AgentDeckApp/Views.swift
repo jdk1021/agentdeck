@@ -687,6 +687,7 @@ struct SettingsPanel: View {
     @State private var secret = ""
     @State private var loginAtLaunch = SMAppService.mainApp.status == .enabled
     @State private var message = ""
+    @State private var instructionsMessage = ""
     @State private var integrationShell: IntegrationShell = .zsh
     // Edited locally and applied on Return, Choose… or close: saving each keystroke would let a refresh
     // export to (and create) a half-typed folder.
@@ -719,6 +720,21 @@ struct SettingsPanel: View {
                     }
                     note("Connects zsh, bash or fish to the selected account for new claude, codex and grok sessions. Shell startup files are backed up before changes. Open a new terminal after installing.")
                 }
+                section("Agent instructions") {
+                    Button("Link and open AGENTS.md") {
+                        model.perform {
+                            guard let accounts = model.accounts else { return }
+                            let result = try accounts.shareInstructions(providers: model.providers)
+                            instructionsMessage = result.backups.isEmpty
+                                ? "Instructions linked."
+                                : "Previous files saved beside their links with a .bak extension."
+                            NSWorkspace.shared.open(result.document)
+                        }
+                    }.buttonStyle(DeckButtonStyle(kind: .secondary))
+                    note("Share ~/.agents/AGENTS.md across Claude Code, Codex and Grok accounts.")
+                    if !instructionsMessage.isEmpty { note(instructionsMessage) }
+                }
+                .disabled(model.demo)
                 section("Provider keys · macOS Keychain") {
                     Picker("Provider", selection: $keyProvider) {
                         ForEach(model.providers.filter { ProviderSecrets.variables[$0.id] != nil }) { Text($0.name).tag($0.id) }

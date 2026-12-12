@@ -23,6 +23,7 @@ struct AgentDeckCLI {
     agentdeck account sync-settings <provider> <id>
     agentdeck login <provider>
     agentdeck run <provider> [--account <id>] -- [CLI arguments ...]
+    agentdeck instructions
     agentdeck settings [refresh <seconds>|sync <directory|off>]
     agentdeck shell install|uninstall [--shell zsh|bash|fish]
     agentdeck diagnostics
@@ -117,6 +118,13 @@ struct AgentDeckCLI {
         case "login":
             let p = try provider(item(1))
             try login(provider: p, env: resolver.childEnvironment, resolver: resolver)
+        case "instructions":
+            guard args.count == 1 else { throw DeckError.message("Usage: agentdeck instructions") }
+            let result = try manager.shareInstructions(providers: providers)
+            print(result.document.path)
+            for backup in result.backups {
+                print("Previous instructions saved at \(backup.path)")
+            }
         case "settings":
             var s = try store.settings()
             if args.count == 1 { try printJSON(s); return }

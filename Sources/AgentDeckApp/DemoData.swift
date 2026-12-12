@@ -18,6 +18,10 @@ enum DemoData {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("AgentDeck-demo-\(getpid())", isDirectory: true)
         try? FileManager.default.removeItem(at: root)
         let store = try DiskStore(paths: DeckPaths(root: root.appendingPathComponent("state"), home: root.appendingPathComponent("home")))
+        var settings = DeckSettings()
+        let demoProviders = ["claude", "codex", "grok", "openrouter"]
+        settings.trackedProviders = option("--demo-providers").map { $0.split(separator: ",").map(String.init) } ?? demoProviders
+        try store.saveSettings(settings)
         let names = Dictionary(uniqueKeysWithValues: try Provider.load(from: runtime.root).map { ($0.id, $0.name) })
         let now = Date()
         let ms = now.timeIntervalSince1970 * 1000

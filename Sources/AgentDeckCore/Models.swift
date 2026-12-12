@@ -138,6 +138,7 @@ public struct DeckSettings: Codable, Sendable {
     public var syncDirectory = ""
     public var deviceID = UUID().uuidString
     public var disabledProviders: [String] = []
+    public var trackedProviders: [String]?
     public init() {}
 }
 

@@ -149,6 +149,26 @@ final class CoreTests: XCTestCase {
         try Data("{broken".utf8).write(to: store.paths.usage.appendingPathComponent("stray.json"))
         XCTAssertEqual(try store.records().map(\.id), ["claude"])
     }
+    func testTrackedProvidersMigrationRestoresExistingUsageAndAccountsOnce() throws {
+        let store = try DiskStore(paths: DeckPaths(root: try temp()))
+        var original = DeckSettings()
+        original.refreshInterval = 420
+        try store.saveSettings(original)
+        let providers = try JSONDecoder().decode([Provider].self, from: Data(
+            #"[{"id":"claude","name":"Claude"},{"id":"codex","name":"Codex"},{"id":"grok","name":"Grok"}]"#.utf8))
+        let cached = try UsageRecord(data: Data(
+            #"{"schemaVersion":1,"id":"claude","name":"Claude","ready":true}"#.utf8))
+        var registry = AccountRegistry()
+        registry.accounts = [Account(id: "work", label: "Work", home: store.paths.root.path)]
+        try store.write(registry, to: store.paths.accountRegistry(for: "codex"))
+
+        var migrated = try store.initializeTrackedProviders(providers, records: [cached])
+        XCTAssertEqual(migrated.trackedProviders, ["claude", "codex"])
+        XCTAssertEqual(migrated.refreshInterval, 420)
+        migrated.trackedProviders = []
+        try store.saveSettings(migrated)
+        XCTAssertEqual(try store.initializeTrackedProviders(providers, records: [cached]).trackedProviders, [])
+    }
     func testStalenessUsesTheGivenClockAndDatesParse() throws {
         let fetched = Date(timeIntervalSince1970: 1_000_000)
         let record = try UsageRecord(raw: .object(["schemaVersion": .number(1), "id": .string("claude"), "name": .string("Claude"),

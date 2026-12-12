@@ -10,7 +10,7 @@ public final class AccountManager: @unchecked Sendable {
     private func check(_ provider: Provider) throws {
         guard provider.supportsAccounts else { throw DeckError.message("\(provider.name) has usage support; upstream does not provide multi-account switching.") }
     }
-    public func registryURL(_ provider: Provider) -> URL { store.paths.accounts.appendingPathComponent(provider.id + ".json") }
+    public func registryURL(_ provider: Provider) -> URL { store.paths.accountRegistry(for: provider.id) }
     public func registry(_ provider: Provider) throws -> AccountRegistry {
         var registry = try storedRegistry(provider)
         for i in registry.accounts.indices {

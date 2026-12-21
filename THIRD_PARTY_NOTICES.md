@@ -37,16 +37,16 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## CPython 3.14.10 (PSF License Agreement and bundled-library licenses)
+## CPython 3.14.11 (PSF License Agreement and bundled-library licenses)
 
-- Distribution: python-build-standalone release `20261110`, `install_only_stripped` build for
+- Distribution: python-build-standalone release `20261215`, `install_only_stripped` build for
   `aarch64-apple-darwin`. URLs and pinned SHA-256 digests: `scripts/dependencies.json`.
 - License: the Python Software Foundation License Version 2 and the licenses of the libraries
   CPython incorporates (OpenSSL, SQLite, zlib, libffi, expat, mpdecimal, xz, bzip2, zstd and others) are in
   `Licenses/PYTHON-LICENSE.txt` (the distribution's own `lib/python3.14/LICENSE.txt`).
 - The app removes unused parts (`idlelib`, `tkinter`, `turtledemo`, `ensurepip`, headers) from the bundle.
 
-## ripgrep 15.2.0 (MIT or Unlicense)
+## ripgrep 16.0.0 (MIT or Unlicense)
 
 - Distribution: official release archive for `aarch64-apple-darwin`,
   pinned in `scripts/dependencies.json`.

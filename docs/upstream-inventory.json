@@ -1,7 +1,7 @@
 {
-  "tag": "v4.6.0",
-  "commit": "1b37ae97a9c2f52ed8ad156182f6b6505175d10e",
-  "latestStable": "v4.6.0",
+  "tag": "v4.6.2",
+  "commit": "ce72105dcd52e2708d291c824a55683700d11928",
+  "latestStable": "v4.6.2",
   "collectors": [
     {
       "id": "agy",

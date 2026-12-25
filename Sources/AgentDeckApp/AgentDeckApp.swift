@@ -209,6 +209,13 @@ final class DeckModel: ObservableObject {
             } catch { DispatchQueue.main.async { self.error = error.localizedDescription } }
         }
     }
+    func replaceSettings(_ provider: Provider, id: String) {
+        guard let accounts else { return }
+        accountQueue.async {
+            do { try accounts.resyncSettings(provider, id: id) }
+            catch { DispatchQueue.main.async { self.error = error.localizedDescription } }
+        }
+    }
     func use(_ provider: Provider, account: Account) {
         guard let accounts else { return }
         accountQueue.async {

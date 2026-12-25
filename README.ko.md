@@ -19,12 +19,12 @@ AgentDeck은 macOS 14 이상의 **Apple silicon Mac** 전용 네이티브 SwiftU
 
 ## 주요 기능
 
-- **23개 제공자를 한눈에.** Claude Code, Codex, Grok, Cursor, GitHub Copilot, Antigravity,
-  OpenRouter, Fireworks 등. 한도·잔액·로컬 통계를 구분해 표시하며, 제공자가 알려 주지 않는
-  한도를 만들어 내지 않습니다.
-- **서로 간섭하지 않는 다중 계정.** 추가한 Claude Code / Codex / Grok 계정마다 별도 홈과 Keychain
-  이름공간을 씁니다. MCP 서버·훅·플러그인·스킬·기록은 기존 설정과 공유하고, 인증 정보는 절대 공유하지
-  않습니다.
+- **23개 제공자 중 필요한 항목만 선택합니다.** 메뉴 막대나 대시보드에서 **Add an agent**로 추가합니다.
+  앱은 목록에서 활성화한 제공자만 조회하고 결과가 도착하는 순서대로 표시합니다.
+  **⌘R**로 한도를 다시 조회할 때 Claude Code와 Codex는 최근 로컬 통계를 재사용할 수 있습니다.
+- **계정별로 로그인 정보를 분리합니다.** Claude Code, Codex, Grok은 계정별 홈을 사용합니다.
+  새 Claude Code와 Codex 계정은 실행할 때 기본 계정에서 가져온 MCP·훅·플러그인의 변경 사항을 반영합니다.
+  계정에서 따로 수정한 항목은 유지합니다. 기존 계정은 [설정 교체 시 주의 사항](docs/account-isolation.md#keeping-settings-in-step)을 확인해 주십시오.
 - **한도에 걸리기 전에 전환.** 수동 전환 또는 임계치(기본 95%, 50–100%) 기반 자동 전환. 여유량과
   초기화 시각 순으로 후보를 고르며, *새* 세션만 계정이 바뀌고 실행 중인 세션은 그대로 유지됩니다.
 - **기존 도구는 그대로.** 이미 설치된 CLI를 사용합니다(mise 우선). 에이전트 CLI를 설치하거나 중복

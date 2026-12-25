@@ -28,8 +28,9 @@ public final class AccountManager: @unchecked Sendable {
         try check(provider)
         return try store.locked(registryURL(provider)) {
             var registry = try self.registry(provider)
+            let original = registry
             let result = try body(&registry)
-            try store.write(registry, to: registryURL(provider))
+            if registry != original { try store.write(registry, to: registryURL(provider)) }
             return result
         }
     }
@@ -47,7 +48,7 @@ public final class AccountManager: @unchecked Sendable {
             return account
         }
     }
-    public func prepareHome(_ provider: Provider, account: Account) throws {
+    public func prepareHome(_ provider: Provider, account: Account, refresh: Bool = false) throws {
         guard !account.primary else { return }
         let primary = store.paths.home.appendingPathComponent("." + provider.id)
         let target = URL(fileURLWithPath: account.home)
@@ -74,7 +75,7 @@ public final class AccountManager: @unchecked Sendable {
                   (try? FileManager.default.attributesOfItem(atPath: link.path)) == nil else { continue }
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
         }
-        try projectSettings(provider, primary: primary, target: target, refresh: false)
+        try projectSettings(provider, primary: primary, target: target, refresh: refresh)
     }
     public func shareInstructions(providers: [Provider]) throws -> SharedInstructions.Result {
         var homes: [String: [URL]] = [:]
@@ -86,8 +87,7 @@ public final class AccountManager: @unchecked Sendable {
         return try SharedInstructions(store: store).link(accountHomes: homes)
     }
     private func projectSettings(_ provider: Provider, primary: URL, target: URL, refresh: Bool) throws {
-        // Without --refresh the script only creates missing copies. Every launch of a secondary account
-        // comes through here, so skip the Python start when nothing would be created.
+        // Avoid starting Python unless a projection is missing or its primary file changed.
         if !refresh, !settingsProjectionNeeded(provider, primary: primary, target: target) { return }
         let args = (refresh ? ["--refresh"] : []) + [provider.id, primary.path, target.path]
         _ = try runSettingsHelper(args)
@@ -111,7 +111,7 @@ public final class AccountManager: @unchecked Sendable {
         let overrides = try JSONDecoder().decode([String].self, from: output)
         return overrides.flatMap { ["-c", $0] }
     }
-    /// Mirrors project-settings.py: a copy is made only when its source exists and its destination does not.
+    /// Legacy copies without an inheritance marker stay independent until explicit sync.
     func settingsProjectionNeeded(_ provider: Provider, primary: URL, target: URL) -> Bool {
         let pairs: [(String, String)]
         switch provider.id {
@@ -128,19 +128,26 @@ public final class AccountManager: @unchecked Sendable {
         let fm = FileManager.default
         return pairs.contains { source, name in
             var isDirectory: ObjCBool = false
-            return fm.fileExists(atPath: source, isDirectory: &isDirectory) && !isDirectory.boolValue
-                && !fm.fileExists(atPath: target.appendingPathComponent(name).path)
+            guard fm.fileExists(atPath: source, isDirectory: &isDirectory), !isDirectory.boolValue else { return false }
+            if !fm.fileExists(atPath: target.appendingPathComponent(name).path) { return true }
+            guard provider.id != "grok" else { return false }
+            struct Marker: Decodable { let mtime: Int64 }
+            let marker = target.appendingPathComponent(".agentdeck-inherit-" + name)
+            guard let data = try? Data(contentsOf: marker),
+                  let saved = try? JSONDecoder().decode(Marker.self, from: data) else { return false }
+            var info = stat()
+            guard stat(source, &info) == 0 else { return false }
+            return saved.mtime != Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
         }
     }
-    /// Secondary settings are a snapshot taken at creation. This re-applies the primary's general
+    /// Explicit sync replaces projected preferences and establishes a fresh inheritance baseline for general
     /// settings (MCP, hooks, plugins, preferences) to one account, keeping the account's own sign-in
     /// state. The account's previous file is saved beside it as `.previous`.
     public func resyncSettings(_ provider: Provider, id: String) throws {
         let registry = try registry(provider)
         guard let account = registry.accounts.first(where: { $0.id == id }) else { throw DeckError.message("Unknown account") }
         guard !account.primary else { throw DeckError.message("The primary account is the source of shared settings") }
-        try prepareHome(provider, account: account)
-        try projectSettings(provider, primary: store.paths.home.appendingPathComponent("." + provider.id), target: URL(fileURLWithPath: account.home), refresh: true)
+        try prepareHome(provider, account: account, refresh: true)
     }
     public func rename(_ provider: Provider, id: String, label: String) throws {
         let label = label.trimmingCharacters(in: .whitespacesAndNewlines)

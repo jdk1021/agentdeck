@@ -315,6 +315,24 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(text.contains("fixture-secret")); XCTAssertFalse(text.contains("email")); XCTAssertFalse(text.contains("accounts"))
         XCTAssertEqual(UsageSync.projection(r)["todayPrompts"].double, 8)
     }
+    func testRefreshQueueKeepsSwitchAndForcedProbeSeparate() {
+        var queue: [UsageRequest] = []
+        var settings = DeckSettings()
+        settings.trackedProviders = ["codex", "claude", "grok"]
+        settings.disabledProviders = ["grok"]
+        for id in ["codex", "claude", "codex", "grok", "hidden"] {
+            UsageRequest.enqueue(force: false, limits: true, only: [id], in: &queue)
+        }
+        UsageRequest.enqueue(force: true, limits: true, only: nil, in: &queue)
+        UsageRequest.enqueue(force: false, limits: false, only: nil, in: &queue)
+        XCTAssertEqual(queue.count, 3)
+        XCTAssertEqual(queue[0].targets(settings), ["codex", "claude"])
+        XCTAssertTrue(queue[1].force && queue[1].limits)
+        XCTAssertFalse(queue[2].force || queue[2].limits)
+        settings.trackedProviders = []
+        XCTAssertTrue(queue[1].targets(settings).isEmpty)
+    }
+
     func testRefreshTiming() throws {
         var settings = DeckSettings()
         let r = try record(levels: [:], extra: ["retryAdvised": .bool(true)])

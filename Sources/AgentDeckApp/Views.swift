@@ -239,7 +239,7 @@ private struct AccountSelectionButton: View {
 
     var body: some View {
         Button {
-            model.perform(refreshing: [provider.id]) { try model.accounts?.use(provider, id: account.id) }
+            model.use(provider, account: account)
         } label: {
             Image(systemName: active ? "checkmark.square.fill" : "square")
                 .font(.system(size: 14, weight: .medium))
@@ -343,7 +343,7 @@ struct MenuPanel: View {
                 if adding {
                     Button("Done") { adding = false }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
                 } else {
-                    RefreshButton(refreshing: model.refreshing) { model.refresh(force: true) }
+                    RefreshButton(refreshing: model.refreshing) { model.refresh(force: true, limits: true) }
                         .buttonStyle(.plain)
                     IconButton(symbol: "plus", help: "Add agent") { adding = true }
                 }
@@ -515,7 +515,7 @@ struct Dashboard: View {
                 }
                 Divider()
                 HStack(spacing: 8) {
-                    RefreshButton(refreshing: model.refreshing) { model.refresh(force: true) }
+                    RefreshButton(refreshing: model.refreshing) { model.refresh(force: true, limits: true) }
                         .buttonStyle(.plain)
                     Spacer()
                     SettingsLink { Image(systemName: "gearshape") }
@@ -556,6 +556,7 @@ struct ProviderDetail: View {
     let provider: Provider
     @State private var newLabel = ""
     @State private var showAdd = false
+    @State private var syncID: String?
     @State private var renameID: String?
     @State private var renameText = ""
     @State private var tab = Tab.overview
@@ -611,6 +612,12 @@ struct ProviderDetail: View {
             if DemoData.option("--demo-scroll") == "accounts", provider.supportsAccounts { tab = .accounts }
         }
         .sheet(isPresented: $showAdd) { addSheet }
+        .alert("Replace account settings?", isPresented: Binding(get: { syncID != nil }, set: { if !$0 { syncID = nil } }), presenting: syncID) { id in
+            Button("Cancel", role: .cancel) {}
+            Button("Replace", role: .destructive) { model.replaceSettings(provider, id: id) }
+        } message: { _ in
+            Text("This replaces shared preferences, including account-only MCP servers, hooks and plugins. Previous files are saved with a .previous suffix.")
+        }
         .alert("Edit account memo", isPresented: Binding(get: { renameID != nil }, set: { if !$0 { renameID = nil } })) {
             TextField("Memo (optional)", text: $renameText)
             Button("Cancel", role: .cancel) { renameID = nil }
@@ -796,12 +803,12 @@ struct ProviderDetail: View {
                 }
                 Spacer()
                 Menu {
-                    Button("Use for new sessions") { model.perform(refreshing: [provider.id]) { try model.accounts?.use(provider, id: account.id) } }.disabled(account.pendingLogin)
+                    Button("Use for new sessions") { model.use(provider, account: account) }.disabled(account.pendingLogin)
                     Button("Open in Terminal") { model.launch(provider, account: account.id) }.disabled(account.pendingLogin)
                     Button("Sign in / Reauthenticate") { model.launch(provider, account: account.id, login: true) }
                     Button("Edit memo…") { renameID = account.id; renameText = account.memo }
                     if !account.primary {
-                        Button("Copy settings from primary again") { model.perform { try model.accounts?.resyncSettings(provider, id: account.id) } }
+                        Button("Replace settings from primary…") { syncID = account.id }
                         Divider()
                         Button("Remove from list", role: .destructive) { model.perform(refreshing: [provider.id]) { try model.accounts?.remove(provider, id: account.id) } }
                     }
@@ -985,7 +992,7 @@ struct SettingsPanel: View {
                     Stepper(value: $model.settings.refreshInterval, in: 30...3600, step: 30) {
                         row("Refresh every", "\(model.settings.refreshInterval / 60) min \(model.settings.refreshInterval % 60) s")
                     }
-                    note("Near a switching threshold: limits every 3 minutes. Network errors: retry after 30 seconds. Manual refresh bypasses caches.")
+                    note("Limits refresh every 3 minutes near a switch. Network retries take 30 seconds. ⌘R checks quotas and can reuse local statistics.")
                     switchRow("Switch and exhaustion notifications", $model.settings.notifications)
                 }
                 section("macOS") {

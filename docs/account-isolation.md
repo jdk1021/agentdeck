@@ -70,15 +70,24 @@ up another provider home.
 
 ## Keeping settings in step
 
-Projection happens when the account is created. Later changes to the primary are **not** merged
-automatically, because an automatic merge could overwrite something the account changed on purpose. Re-apply
-them when you want:
+New Claude Code and Codex accounts check the primary configuration when AgentDeck prepares
+their home for launch. For each projected file, a private `.agentdeck-inherit-*` marker records
+the source modification time and hashes of inherited entries. When that file changes, AgentDeck
+updates or removes matching entries and adds new names. Account-specific entries and edits take
+precedence. A missing primary file leaves the account copy in place.
 
-- App: account menu → **Copy settings from primary again**
-- CLI: `agentdeck account sync-settings <provider> <id>`
+This applies to top-level Claude MCP servers, hook events, enabled plugins and marketplaces,
+and Codex MCP servers, hooks and plugins. Codex hook trust stays local. Other preferences,
+Grok settings and existing copies without a marker require explicit replacement.
 
-Projected keys are replaced with the primary's current values; keys the account wrote itself (for example
-its own `oauthAccount`) are kept. The previous file is saved next to it as `.previous`.
+**Replacement can remove account-only MCP servers, hooks and plugins.** In the account menu,
+choose **Replace settings from primary…** and confirm, or run
+`agentdeck account sync-settings <provider> <id>`. This replaces projected keys, preserves
+account sign-in state and saves changed files with a `.previous` suffix. It establishes a new
+baseline for Claude Code and Codex.
+
+Codex may report that its shared background server is unavailable when AgentDeck passes
+`-c` overrides. These prevent duplicate shared hooks and route MCP processes to the selected home.
 
 ## Removing and recovering
 

@@ -44,12 +44,13 @@ interpreter, and keeps everything user-facing — UI, accounts, process selectio
 
 ## Refresh
 
-- Full refresh: every enabled collector; interval 30 s–60 min (default 15 min).
+- The app refreshes enabled providers on the tracked list every 30 seconds to 60 minutes (default 15 minutes). The CLI still collects all enabled providers by default.
 - Short passes: when a provider asks to retry after a transport error (30 s), or a multi-account
   provider is within 15 points of its threshold (limits only, every 3 min). `RefreshSchedule.step`
   issues exactly one refresh per wake-up and turns the next wake-up into a full refresh once the regular
   interval is due, so short passes never add a duplicate refresh.
-- Manual refresh passes `--force` (bypasses collector caches).
+- Manual refresh in the app passes `--force --limits-only`. Claude and Codex refresh quotas while reusing recent session statistics. Each runs at most two independent account probes at once.
+- Results appear as collectors finish. Requests arriving during collection are queued and merged by refresh mode.
 - The app watches the `accounts/` and `usage/` folders, so CLI sign-ins and changes made by
   `agentdeck` appear immediately.
 

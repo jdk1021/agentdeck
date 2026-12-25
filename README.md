@@ -20,12 +20,13 @@ automatically before you hit a limit.
 
 ## Highlights
 
-- **23 providers, one glance.** Claude Code, Codex, Grok, Cursor, GitHub Copilot, Antigravity,
-  OpenRouter, Fireworks and more. Limits, balances and local statistics are kept distinct — a
-  limit the provider does not report is never invented.
-- **Multiple accounts that don't step on each other.** Each extra Claude Code / Codex / Grok account gets
-  its own home and Keychain namespace. MCP servers, hooks, plugins, skills and history are shared with
-  your primary setup; credentials never are.
+- **Choose from 23 providers.** Use **Add an agent** to choose what appears in the menu bar and
+  dashboard. The app refreshes enabled providers on your list and displays results as they arrive.
+  Press **⌘R** to check quotas. Claude Code and Codex can reuse recent local statistics.
+- **Separate account homes.** Claude Code, Codex and Grok each keep sign-ins separate.
+  New Claude Code and Codex accounts follow changes to inherited MCP servers, hooks and plugins
+  on launch. Local edits take precedence. See [account settings](docs/account-isolation.md#keeping-settings-in-step)
+  before replacing settings on an older account.
 - **Switch before you stall.** Manual switching, or automatic switching at a threshold (default 95%,
   50–100%) ranked by headroom and reset time. Only *new* sessions change account — running ones keep theirs.
 - **Your existing tools, untouched.** Uses the CLIs you already installed (mise first). No agent CLI is

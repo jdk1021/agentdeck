@@ -13,8 +13,9 @@
   integration for each shell you use (`agentdeck shell install --shell zsh|bash|fish`) so `claude`,
   `codex` and `grok` use the selected account. Other shells and IDE extensions use whatever environment
   they are launched with. An explicit provider home environment variable overrides the selection.
-- **Settings of additional accounts are snapshots.** Use *Copy settings from primary again*
-  (`agentdeck account sync-settings`) after changing MCP servers, hooks or plugins on the primary.
+- **Account settings.** New Claude Code and Codex accounts follow inherited MCP, hook and plugin
+  changes on launch. Older copies and Grok need [explicit replacement](account-isolation.md#keeping-settings-in-step),
+  which can remove account-only entries.
 - **Estimates.** Copilot's local allowance, Fireworks' configured funding and DeepSeek's funded amount are
   estimates and are labelled so. They are not provider-reported balances.
 - **Antigravity on macOS.** The Keychain lookup (service `gemini`, account `antigravity`) follows how

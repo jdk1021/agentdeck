@@ -88,6 +88,32 @@ patch(codex, 'def find_codex_binary():',
       '  if explicit and os.path.isfile(explicit) and os.access(explicit, os.X_OK):\n    return explicit',
       'resolved mise Codex binary')
 
+# A forced quota refresh can still reuse indexed session statistics.
+patch(codex, 'scan_max_age(args.force, args.limits_only)',
+      'scan_max_age(args.force and not args.limits_only, args.limits_only)', 'reuse Codex statistics')
+patch(claude, 'scan_age = 0 if args.force else',
+      'rescan = args.force and not args.limits_only\n  scan_age = 0 if rescan else', 'reuse Claude statistics')
+patch(claude, 'use_index=not args.force', 'use_index=not rescan', 'retain Claude index')
+
+# Keep output order stable and never probe a shared home or cache concurrently.
+for collector in (claude, codex):
+    patch(collector, 'def account_limits(', """def probe_accounts(items, key, probe):
+  if len(items) < 2 or len({key(item) for item in items}) != len(items):
+    return [probe(item) for item in items]
+  from concurrent.futures import ThreadPoolExecutor
+  with ThreadPoolExecutor(max_workers=2) as pool:
+    return list(pool.map(probe, items))
+
+
+def account_limits(""", 'bound independent account probes')
+patch(codex, '[account_limits(account, args.force) for account in registered]',
+      """probe_accounts(registered, lambda a: Path(a.get("home") or (Path.home() / ".codex")).resolve(),
+                            lambda a: account_limits(a, args.force))""", 'parallel Codex quotas')
+patch(claude, '[account_limits(account, login, args.force) for account, login in zip(registered, logins)]',
+      """probe_accounts(list(zip(registered, logins)),
+                            lambda pair: re.sub(r"[^A-Za-z0-9_-]", "", pair[1]["identity"] or ""),
+                            lambda pair: account_limits(*pair, args.force))""", 'parallel Claude quotas')
+
 for file in (RUNTIME / 'bin').glob('agentdeck-agent-*'):
     file.unlink()  # Generated payload only; source provenance remains in Vendor.
 if (RUNTIME / 'shell').exists():

@@ -432,6 +432,46 @@ profile.write_text(json.dumps({{'oauthAccount':{{'emailAddress':'signed-in@examp
         self.assertNotIn('fixture-secret', ''.join(p.read_text() for p in target.iterdir() if p.is_file() and not p.is_symlink()))
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
+    def test_inherited_mcp_follows_primary_without_overwriting_local_changes(self):
+        self.fake_claude()
+        primary = self.home / '.claude'
+        primary.mkdir()
+        source = self.home / '.claude.json'
+        source.write_text(json.dumps({'mcpServers': {k: {'command': 'old'} for k in ['gone', 'keep', 'edit']}}))
+        account = self.add()
+        self.cli('account', 'login', 'claude', account['id'])
+        target = Path(account['home']) / '.claude.json'
+        local = json.loads(target.read_text())
+        local['mcpServers']['edit'] = {'command': 'custom'}
+        local['mcpServers']['extra'] = {'command': 'extra'}
+        target.write_text(json.dumps(local))
+        source.write_text(json.dumps({'mcpServers': {k: {'command': 'new'} for k in ['keep', 'edit', 'added']}}))
+        self.cli('run', 'claude', '--account', account['id'], '--', 'fixture')
+        actual = json.loads(target.read_text())['mcpServers']
+        self.assertEqual({k: v['command'] for k, v in actual.items()},
+                         {'keep': 'new', 'edit': 'custom', 'extra': 'extra', 'added': 'new'})
+
+    def test_codex_inherited_removal_preserves_hook_trust_and_custom_servers(self):
+        primary = self.home / '.codex'
+        primary.mkdir()
+        source = primary / 'config.toml'
+        source.write_text('[mcp_servers.old]\ncommand = "old"\n')
+        target = Path(self.add('codex')['home'])
+        config = target / 'config.toml'
+        config.write_text('[mcp_servers.old]\ncommand = "old"\n[mcp_servers.local]\ncommand = "custom"\n'
+                          '[hooks.state.local]\ntrusted_hash = "fixture"\n')
+        source.write_text('[mcp_servers.new]\ncommand = "new"\n')
+        helper = ROOT / 'Runtime/project-settings.py'
+        subprocess.run([PYTHON, helper, 'codex', primary, target], env=self.env, check=True)
+        synced = tomllib.loads(config.read_text())
+        self.assertEqual(set(synced['mcp_servers']), {'new', 'local'})
+        self.assertEqual(synced['hooks']['state']['local']['trusted_hash'], 'fixture')
+        (target / '.agentdeck-inherit-config.toml').unlink()
+        before = config.read_bytes()
+        source.write_text('model = "fixture"\n')
+        subprocess.run([PYTHON, helper, 'codex', primary, target], env=self.env, check=True)
+        self.assertEqual(config.read_bytes(), before)
+
     def test_settings_resync_updates_shared_keys_and_keeps_account_state(self):
         primary = self.home / '.claude'; primary.mkdir()
         (self.home / '.claude.json').write_text(json.dumps({'mcpServers': {'a': {'command': '/fixture/a'}}, 'oauthAccount': {'accountUuid': 'fixture-primary'}}))

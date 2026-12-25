@@ -4,16 +4,16 @@
 Never edits a primary file. Credentials are never copied: Claude and Codex use explicit allowlists,
 Grok (whose upstream policy shares its whole config files) uses a recursive credential-key denylist.
 
-  project-settings.py <provider> <primary> <target>            first projection; existing files kept
+  project-settings.py <provider> <primary> <target>            create or update inherited entries
   project-settings.py --refresh <provider> <primary> <target>  re-sync projected keys; keys the
       account wrote itself (sign-in state, trust prompts) are preserved; previous file -> .previous
 """
+import hashlib
 import json
 import os
 from copy import deepcopy
 from pathlib import Path
 import re
-import shutil
 import sys
 import tempfile
 import tomllib
@@ -56,7 +56,7 @@ def dump_toml(obj):
 
 def atomic_write(path, text, refresh):
     if refresh and path.exists():
-        shutil.copy2(path, path.with_name(path.name + '.previous'))
+        atomic_write(path.with_name(path.name + '.previous'), path.read_text(), False)
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name)
     with os.fdopen(fd, 'w') as handle:
         handle.write(text)
@@ -64,22 +64,84 @@ def atomic_write(path, text, refresh):
     os.replace(temp, path)
 
 
-def project(source, dest, load, dump, select, refresh, preserve=None):
-    """select(primary_obj) -> projected keys. With refresh, those keys replace the account's copies."""
-    if not source.is_file() or (dest.exists() and not refresh):
+INHERITED = {
+    '.claude.json': ('mcpServers',),
+    'settings.json': ('hooks', 'enabledPlugins', 'extraKnownMarketplaces'),
+    'config.toml': ('mcp_servers', 'hooks', 'plugins'),
+}
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def inherited(obj, dest):
+    return {group: {name: fingerprint(value) for name, value in obj[group].items()}
+            for group in INHERITED[dest.name] if isinstance(obj.get(group), dict)}
+
+
+def reconcile(current, previous, projected, dest):
+    # A locally changed or removed entry belongs to the account. Only touch
+    # entries that still match the last projection, or newly introduced names.
+    merged = deepcopy(current)
+    for group in INHERITED[dest.name]:
+        old = previous.get(group, {})
+        new = projected.get(group, {})
+        local = merged.get(group, {})
+        if not all(isinstance(x, dict) for x in (old, new, local)):
+            continue
+        for name in old.keys() | new.keys():
+            if name in old:
+                if name not in local or fingerprint(local[name]) != old[name]:
+                    continue
+            elif name in local:
+                continue
+            if name in new:
+                local[name] = new[name]
+            else:
+                local.pop(name, None)
+        if local:
+            merged[group] = local
+        elif old:
+            merged.pop(group, None)
+    return merged
+
+
+def project(source, dest, load, dump, select, refresh, preserve=None, follow=True):
+    marker = dest.with_name('.agentdeck-inherit-' + dest.name)
+    if not source.is_file() or dest.is_symlink() or marker.is_symlink():
         return
-    if dest.is_symlink():
-        return  # The person's own link; never write through it.
+    automatic = dest.exists() and not refresh
+    if automatic and (not follow or not marker.is_file()):
+        return
+    stamp = source.stat().st_mtime_ns
+    if automatic:
+        previous = json.loads(marker.read_text())
+        if previous['mtime'] == stamp:
+            return
     projected = select(load(source.read_text()))
-    if refresh and dest.exists():
-        current = load(dest.read_text())
-        keys = projected.keys() | select(current).keys()
-        merged = {k: v for k, v in current.items() if k not in keys}
-        merged.update(projected)
+    result = projected
+    if dest.exists():
+        original = dest.read_text()
+        current = load(original)
+        if automatic:
+            result = reconcile(current, previous['groups'], projected, dest)
+        else:
+            keys = projected.keys() | select(current).keys()
+            result = {k: v for k, v in current.items() if k not in keys}
+            result.update(deepcopy(projected))
         if preserve is not None:
-            preserve(current, merged)
-        projected = merged
-    atomic_write(dest, dump(projected), refresh)
+            preserve(current, result)
+        if result != current:
+            text = dump(result)
+            if dest.is_symlink() or dest.read_text() != original:
+                raise ValueError('Account settings changed during sync')
+            atomic_write(dest, text, refresh)
+    else:
+        atomic_write(dest, dump(result), False)
+    if follow:
+        state = {'mtime': stamp, 'groups': inherited(projected, dest)}
+        atomic_write(marker, json.dumps(state), False)
 
 
 def codex_settings(config, primary):
@@ -180,8 +242,8 @@ def main():
         project(primary / 'config.toml', target / 'config.toml', tomllib.loads, dump_toml,
                 lambda config: codex_settings(config, primary), refresh, preserve_codex_hook_state)
     elif provider == 'grok':
-        project(primary / 'config.toml', target / 'config.toml', tomllib.loads, dump_toml, without_secrets, refresh)
-        project(primary / 'settings.json', target / 'settings.json', load_json, dump_json, without_secrets, refresh)
+        project(primary / 'config.toml', target / 'config.toml', tomllib.loads, dump_toml, without_secrets, refresh, follow=False)
+        project(primary / 'settings.json', target / 'settings.json', load_json, dump_json, without_secrets, refresh, follow=False)
     else:
         raise ValueError('Unsupported provider')
 

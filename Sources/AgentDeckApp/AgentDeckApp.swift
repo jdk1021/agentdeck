@@ -25,7 +25,7 @@ struct AgentDeckApp: App {
             SettingsPanel().environmentObject(model)
         }
         .commands { CommandGroup(after: .newItem) {
-            Button("Refresh Usage") { model.refresh(force: true) }.keyboardShortcut("r")
+            Button("Refresh Usage") { model.refresh(force: true, limits: true) }.keyboardShortcut("r")
         } }
     }
 }
@@ -91,6 +91,8 @@ final class DeckModel: ObservableObject {
     private var claudeRecoveryTask: Task<Void, Never>?
     private var watchers: [DispatchSourceFileSystemObject] = []
     private var keyObserver: NSObjectProtocol?
+    private var pending = [UsageRequest]()
+    private let accountQueue = DispatchQueue(label: "AgentDeck.accounts", qos: .userInitiated)
     private var lastFull = Date.distantPast
     let demo = DemoData.enabled
     init() {
@@ -142,11 +144,15 @@ final class DeckModel: ObservableObject {
     func refreshOnOpen() {
         guard !refreshing else { return }
         if let last = lastRefresh, Date().timeIntervalSince(last) < 15 { return }
-        refresh()
+        refresh(limits: true)
     }
     func reloadRecords() {
-        guard !refreshing, let store, let fresh = try? store.records() else { return }
-        records = fresh
+        guard !refreshing, let store else { return }
+        let stamp = lastRefresh
+        Task {
+            let fresh = await Task.detached { try? store.records() }.value
+            if !refreshing, stamp == lastRefresh, let fresh { records = fresh }
+        }
     }
     var trackedProviders: [Provider] {
         (settings.trackedProviders ?? []).compactMap { id in providers.first { $0.id == id } }
@@ -195,28 +201,75 @@ final class DeckModel: ObservableObject {
     }
     func reloadRegistries() {
         guard let accounts else { return }
-        do { registries = Dictionary(uniqueKeysWithValues: try providers.filter(\.supportsAccounts).map { ($0.id, try accounts.registry($0)) }) }
-        catch { self.error = error.localizedDescription }
+        let supported = providers.filter(\.supportsAccounts)
+        accountQueue.async {
+            do {
+                let fresh = try Dictionary(uniqueKeysWithValues: supported.map { ($0.id, try accounts.registry($0)) })
+                DispatchQueue.main.async { if self.registries != fresh { self.registries = fresh } }
+            } catch { DispatchQueue.main.async { self.error = error.localizedDescription } }
+        }
+    }
+    func use(_ provider: Provider, account: Account) {
+        guard let accounts else { return }
+        accountQueue.async {
+            do {
+                try accounts.use(provider, id: account.id)
+                let registry = try accounts.registry(provider)
+                DispatchQueue.main.async {
+                    self.registries[provider.id] = registry
+                    self.refresh(limits: true, only: [provider.id])
+                }
+            } catch { DispatchQueue.main.async { self.error = error.localizedDescription } }
+        }
     }
     func record(_ id: String) -> UsageRecord? { records.first { $0.id == id } }
+    private func publish(_ record: UsageRecord) {
+        if let i = records.firstIndex(where: { $0.id == record.id }) {
+            if records[i].raw != record.raw { records[i] = record }
+        } else { records.append(record) }
+    }
     func refresh(force: Bool = false, limits: Bool = false, only: Set<String>? = nil) {
-        guard !refreshing, let service else { return }
-        timer?.cancel(); refreshing = true
+        guard let service else { return }
+        UsageRequest.enqueue(force: force, limits: limits, only: only, in: &pending)
+        guard !refreshing else { return }
+        timer?.cancel()
+        refreshing = true
         Task {
-            do {
-                let result = try await service.refresh(force: force, limitsOnly: limits, only: only)
-                if !limits { lastFull = Date() }
-                records = result.records; lastRefresh = Date(); reloadRegistries()
-                for event in result.events { eventText = event.title + ": " + event.body; await notify(event) }
-                if let store { aggregated = (try? UsageSync(store: store).aggregate(settings: settings, records: records)) ?? [] }
-            } catch { self.error = error.localizedDescription }
-            refreshing = false; schedule()
+            while !pending.isEmpty {
+                let request = pending.removeFirst()
+                let ids = request.targets(settings)
+                if ids.isEmpty { continue }
+                do {
+                    let result = try await service.refresh(force: request.force, limitsOnly: request.limits, only: ids) {
+                        [weak self] record in await self?.publish(record)
+                    }
+                    if !request.limits && request.only == nil { lastFull = Date() }
+                    records = result.records
+                    lastRefresh = Date()
+                    reloadRegistries()
+                    for event in result.events {
+                        eventText = event.title + ": " + event.body
+                        Task { await notify(event) }
+                    }
+                    if let store, !settings.syncDirectory.isEmpty {
+                        let snapshot = settings
+                        aggregated = await Task.detached {
+                            (try? UsageSync(store: store).aggregate(settings: snapshot, records: result.records)) ?? []
+                        }.value
+                    } else { aggregated = [] }
+                } catch { self.error = error.localizedDescription }
+            }
+            refreshing = false
+            schedule()
         }
     }
     func schedule() {
         guard service != nil else { return }
         timer?.cancel()
-        let next = RefreshSchedule.step(settings: settings, records: records, registries: registries, lastFull: lastFull)
+        let ids = UsageRequest(force: false, limits: false, only: nil).targets(settings)
+        guard !refreshing, !ids.isEmpty else { return }
+        let next = RefreshSchedule.step(settings: settings, records: records.filter { ids.contains($0.id) },
+                                        registries: registries, lastFull: lastFull)
         timer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(next.seconds)); self?.refresh(limits: next.limitsOnly, only: next.only) }
             catch { }

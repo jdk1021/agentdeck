@@ -155,8 +155,8 @@ struct RefreshButton: View {
             .frame(width: 18, height: 18)
         }
         .disabled(refreshing)
-        .help(refreshing ? "Refreshing providers…" : "Refresh all providers")
-        .accessibilityLabel("Refresh all providers")
+        .help(refreshing ? "Refreshing providers…" : "Refresh tracked providers")
+        .accessibilityLabel("Refresh tracked providers")
         .accessibilityValue(refreshing ? "Refreshing" : "Ready")
     }
 }

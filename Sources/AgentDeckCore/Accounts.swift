@@ -28,8 +28,9 @@ public final class AccountManager: @unchecked Sendable {
         try check(provider)
         return try store.locked(registryURL(provider)) {
             var registry = try self.registry(provider)
+            let original = registry
             let result = try body(&registry)
-            try store.write(registry, to: registryURL(provider))
+            if registry != original { try store.write(registry, to: registryURL(provider)) }
             return result
         }
     }

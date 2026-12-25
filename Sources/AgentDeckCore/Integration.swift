@@ -28,10 +28,10 @@ public enum ProviderSecrets {
         }
         guard status == errSecSuccess else { throw DeckError.message("Cannot save Keychain item (\(status))") }
     }
-    public static func environment(_ base: [String: String]) -> [String: String] {
+    public static func environment(_ base: [String: String], providers: Set<String>? = nil) -> [String: String] {
         if base["AGENTDECK_FIXTURE_MODE"] == "1" { return base }
         var env = base
-        for (provider, variable) in variables where (env[variable] ?? "").isEmpty {
+        for (provider, variable) in variables where (providers?.contains(provider) ?? true) && (env[variable] ?? "").isEmpty {
             let context = LAContext(); context.interactionNotAllowed = true
             let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                 kSecAttrAccount as String: provider, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,

@@ -187,8 +187,8 @@ public struct CollectorRuntime: Sendable {
         let result = try ChildProcess.run(python, ["-B", "-c", "import sys; assert sys.version_info >= (3, 11)"], timeout: 10)
         guard result.status == 0 else { throw DeckError.message("Collectors require Python 3.11 or later") }
     }
-    public func environment(store: DiskStore, resolver: CLIResolver) -> [String: String] {
-        var env = ProviderSecrets.environment(resolver.helperEnvironment)
+    public func environment(store: DiskStore, resolver: CLIResolver, providers: Set<String>? = nil) -> [String: String] {
+        var env = ProviderSecrets.environment(resolver.helperEnvironment, providers: providers)
         env["AGENTDECK_RUNTIME"] = root.path
         env["AGENTDECK_MACOS"] = "1"
         if ProcessInfo.processInfo.environment["AGENTDECK_FIXTURE_MODE"] == "1" { env["AGENTDECK_MACOS"] = "0" }
@@ -198,7 +198,7 @@ public struct CollectorRuntime: Sendable {
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         // Do not import arbitrary login-shell Python modules into the collector process.
         env.removeValue(forKey: "PYTHONPATH"); env.removeValue(forKey: "PYTHONHOME")
-        if let codex = try? resolver.find("codex") { env["AGENTDECK_CODEX_BINARY"] = codex.path }
+        if providers?.contains("codex") != false, let codex = try? resolver.find("codex") { env["AGENTDECK_CODEX_BINARY"] = codex.path }
         return env
     }
 }

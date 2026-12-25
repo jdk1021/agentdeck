@@ -122,7 +122,7 @@ public struct Account: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-public struct AccountRegistry: Codable, Sendable {
+public struct AccountRegistry: Codable, Equatable, Sendable {
     public var accounts: [Account] = []
     public var active = "primary"
     public var `switch` = "manual"
